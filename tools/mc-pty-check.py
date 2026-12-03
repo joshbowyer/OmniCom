@@ -19,16 +19,16 @@ BIN = os.path.join(ROOT, "build", "omnicom")
 TIMEOUT = 8.0
 QUIET = 0.4
 
-# 0x3E, le16 length 15, opcode 0x01, seven zero bytes, "omnicom".
-APP_START = bytes.fromhex("3e0f000100000000000000") + b"omnicom"
-SYNC = bytes.fromhex("3e01000a")
+# 0x3C, le16 length 15, opcode 0x01, seven zero bytes, "omnicom".
+APP_START = bytes.fromhex("3c0f000100000000000000") + b"omnicom"
+SYNC = bytes.fromhex("3c01000a")
 
 
 def frame(payload: bytes) -> bytes:
     n = len(payload)
     if n == 0 or n > 176:
         raise ValueError(f"bad payload length {n}")
-    return bytes([0x3C, n & 0xFF, (n >> 8) & 0xFF]) + payload
+    return bytes([0x3E, n & 0xFF, (n >> 8) & 0xFF]) + payload
 
 
 def self_info(name: bytes) -> bytes:

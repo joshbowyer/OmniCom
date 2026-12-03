@@ -39,6 +39,12 @@ Expect `omnicom: smoke ok (errors=0)` before plugging the radio into the test.
 ## Device
 
 - MeshCore companion firmware, not repeater-only firmware.
+- **The USB companion build, not the BLE one.** For the T1000-E that is
+  `t1000e_companion_radio_usb` (it is the only T1000-E build with
+  `-D ENABLE_USB_INTERFACE`, the flag that binds the CDC to the companion
+  protocol). `t1000e_companion_radio_ble` leaves the CDC unbound: the device
+  enumerates and never says a word. `t1000e_repeater` puts a text CLI on the
+  CDC instead, which echoes what you type - a good tell for which build is on.
 - USB serial, 115200 8N1. The host sets raw termios itself. Do not pre-configure the port with `stty`.
 - Usual node is `/dev/ttyUSB0` or `/dev/ttyACM0`. Use the real path.
 - The user running the process needs access to that device (often group `dialout`).
@@ -56,21 +62,32 @@ Replace `/dev/ttyUSB0` with the real node.
 
 ## Expected host bytes
 
+The frame prefix is direction-dependent, and the two directions are **not** symmetric:
+
+| direction | prefix |
+|-----------|--------|
+| host to device | `<` = `0x3c` |
+| device to host | `>` = `0x3e` |
+
+This is the firmware's own convention (`src/helpers/ArduinoSerialInterface.cpp`: `writeFrame` emits `>`, `checkRecvFrame` hunts `<`), and the reference client matches it (`meshcore_py/serial_cx.py`). Getting this backwards is silent: the device parses nothing and replies to nothing.
+
 First bytes on the wire, 18 bytes, no checksum:
 
 ```
-3e 0f 00 01 00 00 00 00 00 00 00 6f 6d 6e 69 63 6f 6d
+3c 0f 00 01 00 00 00 00 00 00 00 6f 6d 6e 69 63 6f 6d
 ```
 
-That is `>` , little-endian length 15, opcode `0x01`, seven zero bytes, then `omnicom`.
+That is `<` , little-endian length 15, opcode `0x01`, seven zero bytes, then `omnicom`. The firmware wants at least 8 bytes and reads the app name from offset 8; bytes 1..7 are reserved (the version byte is not checked).
 
-After a messages-waiting push (`<` , length 1, payload `0x83`), the host writes 4 bytes:
+After a messages-waiting push (`>` , length 1, payload `0x83`), the host writes 4 bytes:
 
 ```
-3e 01 00 0a
+3c 01 00 0a
 ```
 
 That is `CMD_SYNC_NEXT_MESSAGE`. It pulls until the device answers with a 1-byte `0x0a` (no more messages). It does not send another sync after that.
+
+The self-info reply is one frame: `>` , little-endian length, payload type `0x05`, then a 58-byte header, then the node name. The name is at offset 58 of the payload.
 
 ## Success
 
@@ -84,10 +101,12 @@ An empty queue stops there. That is not a failure. This slice does not send `CMD
 
 Message success, only if something is queued or arrives while it is running:
 
-- host writes `3e 01 00 0a`
+- host writes `3c 01 00 0a`
 - feed shows `[mc] msg <text>`
 - more than one queued text can appear
 - no further sync after no-more
+
+The device pushes the waiting tickle (`0x83`) when it queues a message and the serial link is up, so this needs a peer node that can reach the radio, and a contact on the radio for the sender. A freshly flashed radio has no contacts and its queue stays empty, so the handshake is all that gets exercised.
 
 ## Failure
 
@@ -99,6 +118,8 @@ Any of these:
 - `[mc] err <type>`
 - `[mc] frame too long`
 - `[mc] serial closed` immediately after `[mc] serial open`
-- a waiting push with no following `3e 01 00 0a`
+- a waiting push with no following `3c 01 00 0a`
 
 `[mc] serial closed` later, after the cable is unplugged, is a real hangup and is fine.
+
+A device that opens the port but never answers anything is not a host bug: check which firmware build is on it first (see Device).

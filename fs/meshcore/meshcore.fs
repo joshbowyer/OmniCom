@@ -3,7 +3,7 @@
 IN: meshcore
 USING: actors system omnicom.host omnicom ;
 
-\ phases: 0 hunt '<', 1 len lo, 2 len hi, 3 body. Reset after each frame.
+\ phases: 0 hunt '>', 1 len lo, 2 len hi, 3 body. Reset after each frame.
 state: mc-state
     cell field mc-id
     cell field mc-phase
@@ -37,7 +37,7 @@ end-state
 \ '<' le16(15) 0x01 + 7 zero bytes + "omnicom"
 : mc-app-start ( -- )
     mc-id @
-    s\" \x3e\x0f\x00\x01\x00\x00\x00\x00\x00\x00\x00omnicom"
+    s\" \x3c\x0f\x00\x01\x00\x00\x00\x00\x00\x00\x00omnicom"
     serial-write
     18 = if  exit  then
     mc-close
@@ -48,7 +48,7 @@ end-state
 : mc-sync ( -- )
     mc-wait @ if  exit  then
     mc-id @
-    s\" \x3e\x01\x00\x0a"
+    s\" \x3c\x01\x00\x0a"
     serial-write
     4 = if
         1 mc-wait !
@@ -143,7 +143,7 @@ end-state
     0 mc-fill ! ;
 
 : mc-hunt ( c -- )
-    60 = if  1 mc-phase !  then ;
+    62 = if  1 mc-phase !  then ;
 
 : mc-len-lo ( c -- )
     mc-need !
