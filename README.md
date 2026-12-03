@@ -12,7 +12,8 @@ Phase 0 scaffold: C host with `serial-*` / `tty-*` prims, feed-first TUI stub, M
 
 - 64-bit Linux (x86_64 or ARM64)
 - CMake ≥ 3.20, a C11 compiler
-- [ClankForth](https://github.com/) sibling checkout at `../clankforth` (or `-DCLANKFORTH_DIR=...`)
+- [ClankForth](https://github.com/arnautdaniel/clankforth) sibling checkout at `../clankforth` (or `-DCLANKFORTH_DIR=...`)
+- ClankForth 0.9.0 or newer: it names objects by reference, and the host prims here read text the way it expects
 
 ## Build
 

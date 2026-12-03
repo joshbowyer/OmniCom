@@ -3,16 +3,6 @@
 IN: meshcore
 USING: actors system omnicom.host omnicom ;
 
-\ Newer ClankForth names a string by reference; s-bytes turns that into a raw
-\ address. Older ClankForth gives addresses already, and has no s-bytes.
-\ Define a no-op only when the word is absent, so a core s-bytes is never
-\ hidden. `0=` consumes the xt, so the word-found case has nothing to drop.
-: mc-s-bytes-fallback ( -- )
-    s" s-bytes" find-word 0= if
-        s" : s-bytes ( a n -- a n ) ;" evaluate
-    then ;
-mc-s-bytes-fallback
-
 \ phases: 0 hunt '>', 1 len lo, 2 len hi, 3 body. Reset after each frame.
 state: mc-state
     cell field mc-id
