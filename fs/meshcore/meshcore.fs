@@ -4,14 +4,12 @@ IN: meshcore
 USING: actors system omnicom.host omnicom ;
 
 \ Newer ClankForth names a string by reference; s-bytes turns that into a raw
-\ address. This pin's strings already are addresses, and it has no s-bytes.
-\ Define a no-op only when the word is absent, so a core s-bytes is never hidden.
-\ if is only legal inside a definition here, so the test runs, then returns.
+\ address. Older ClankForth gives addresses already, and has no s-bytes.
+\ Define a no-op only when the word is absent, so a core s-bytes is never
+\ hidden. `0=` consumes the xt, so the word-found case has nothing to drop.
 : mc-s-bytes-fallback ( -- )
     s" s-bytes" find-word 0= if
         s" : s-bytes ( a n -- a n ) ;" evaluate
-    else
-        drop
     then ;
 mc-s-bytes-fallback
 
