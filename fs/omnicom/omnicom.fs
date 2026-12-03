@@ -10,12 +10,6 @@ message feed-line ( addr len -- )
 message net-status ( net status -- )
 
 \ ---- layout / state -------------------------------------------------------
-variable rows
-variable cols
-variable ui-ready
-variable dirty
-variable help-on          \ 1 = show help overlay hint in footer
-
 \ network slot ids (match net-status first arg)
 0 constant NET-MC
 1 constant NET-MT
@@ -30,22 +24,32 @@ variable help-on          \ 1 = show help overlay hint in footer
 3 constant ST-UP          \ link up
 4 constant ST-ERR
 
-create net-st NET-COUNT cells allot
-: net-st@ ( i -- n )  cells net-st + @ ;
-: net-st! ( n i -- )  cells net-st + ! ;
-
 \ feed ring: FEED-MAX lines of LINE-MAX bytes each
 128 constant FEED-MAX
 160 constant LINE-MAX
-create feed-buf FEED-MAX LINE-MAX * allot
-create feed-len FEED-MAX cells allot
-variable feed-count       \ how many lines stored (cap FEED-MAX)
-variable feed-head        \ next write index
-variable feed-scroll      \ lines up from bottom (0 = pinned to latest)
 
-variable esc-state        \ 0 normal, 1 saw ESC, 2 saw ESC[
-variable prev-rows
-variable prev-cols
+\ UI actor state. Field names match the old variables so rows @ / cells net-st + keep working.
+\ Cell fields first so the arrays stay aligned. Not shared: each handler must see its own screen.
+state: ui-state
+    cell field rows
+    cell field cols
+    cell field ui-ready
+    cell field dirty
+    cell field help-on          \ 1 = show help overlay hint in footer
+    cell field feed-count       \ how many lines stored (cap FEED-MAX)
+    cell field feed-head        \ next write index
+    cell field feed-scroll      \ lines up from bottom (0 = pinned to latest)
+    cell field esc-state        \ 0 normal, 1 saw ESC, 2 saw ESC[
+    cell field prev-rows
+    cell field prev-cols
+    NET-COUNT cells field net-st
+    FEED-MAX cells field feed-len
+    FEED-MAX LINE-MAX * field feed-buf
+    1 field hch
+end-state
+
+: net-st@ ( i -- n )  cells net-st + @ ;
+: net-st! ( n i -- )  cells net-st + ! ;
 
 \ ---- tty helpers ----------------------------------------------------------
 : tw ( addr len -- )  tty-write ;
@@ -80,7 +84,6 @@ variable prev-cols
     a m tw
     w m - 0 max 0 ?do  s"  " tw  loop ;
 
-create hch 1 allot
 : hline ( ch w -- )
     {: ch w :}
     ch hch c!
@@ -378,11 +381,11 @@ behaviour ui
       show-cursor alt-off reset-attr tty-restore ;
 end-behaviour
 
-variable ui-id
+shared-variable ui-id
 -1 ui-id !
 
 : omnicom-start ( -- )
-    ui -1 s" ui" spawn ui-id !
+    ui ui-state s" ui" spawn ui-id !
     ui-id @ 0< if
         s" omnicom: failed to spawn ui" type cr
     then ;
