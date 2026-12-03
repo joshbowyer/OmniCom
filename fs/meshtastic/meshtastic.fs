@@ -146,19 +146,18 @@ end-state
 
 \ connect is not blocking: the connection is made as the loop runs, and this actor
 \ owns it. Its failure is an error raised, not a value: it is caught here.
-: mt-connect ( -- conn )
-    mt-host mt-hostlen @ mt-port @ connect ;
+: mt-connect ( -- )
+    mt-host mt-hostlen @ mt-port @ connect mt-conn ! ;
 
 : mt-tcp-connect ( -- )
     ['] mt-connect catch if
         ST-ERR mt-status
         s" [mt] tcp connect failed" mt-feed
-        exit
-    then
-    mt-conn !
-    1 mt-has-conn !
-    2 mt-link !
-    ST-DOWN mt-status ;
+    else
+        1 mt-has-conn !
+        2 mt-link !
+        ST-DOWN mt-status
+    then ;
 
 : mt-tcp-start ( s n -- )
     s-bytes
@@ -393,15 +392,7 @@ behaviour meshtastic-node
       0 mt-has-conn !
       0 mt-link !
       mt-reset
-      s" OMNICOM_MT_SERIAL" getenv if
-          dup 0<> if  mt-try-serial else 2drop then
-      else
-          s" OMNICOM_MT_TCP" getenv if
-              dup 0<> if  mt-tcp-start else 2drop then
-          else
-              mt-stub
-          then
-      then ;
+      mt-try-env ;
 
   on serial-received ( id addr len -- )
       rot
