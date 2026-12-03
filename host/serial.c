@@ -69,7 +69,10 @@ static void close_port(int id) {
     sPorts[id].path[0] = 0;
 }
 
-/* serial-open ( path-addr path-len baud -- id | -1 ) */
+/* serial-open ( path-addr path-len baud -- id | -1 )
+ * The path is its bytes' address, not a string's reference: the script asks
+ * for `s-bytes` (ClankForth: a host's prim that reads text asks the script
+ * for the bytes). */
 static void p_serial_open(Forth *f, Word *w) {
     Cell baud = forth_pop(f);
     Cell len = forth_pop(f);
@@ -212,7 +215,7 @@ void omnicom_serial_bind(Forth *f) {
     v->state = VOCAB_LOADED;
 
     w = forth_prim(f, "serial-open", p_serial_open);
-    forth_set_effect(f, w, "( path-addr path-len baud -- id )");
+    forth_set_effect(f, w, "( path-bytes-addr path-len baud -- id )");
     w = forth_prim(f, "serial-close", p_serial_close);
     forth_set_effect(f, w, "( id -- )");
     w = forth_prim(f, "serial-write", p_serial_write);

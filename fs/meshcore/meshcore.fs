@@ -34,7 +34,7 @@ end-state
     mc-id @ 0< 0= if  mc-id @ serial-close  then
     -1 mc-id ! ;
 
-\ '>' le16(15) 0x01 + 7 zero bytes + "omnicom"
+\ '<' le16(15) 0x01 + 7 zero bytes + "omnicom"
 : mc-app-start ( -- )
     mc-id @
     s\" \x3e\x0f\x00\x01\x00\x00\x00\x00\x00\x00\x00omnicom"
@@ -44,7 +44,7 @@ end-state
     ST-ERR mc-status
     s" [mc] app-start write failed" mc-feed ;
 
-\ '>' le16(1) CMD_SYNC_NEXT_MESSAGE. One command at a time.
+\ '<' le16(1) CMD_SYNC_NEXT_MESSAGE. One command at a time.
 : mc-sync ( -- )
     mc-wait @ if  exit  then
     mc-id @
@@ -199,6 +199,7 @@ end-state
         mc-stub
         exit
     then
+    s-bytes            \ the path by its bytes' address: the host prim reads memory
     115200 serial-open
     dup 0< if
         drop
