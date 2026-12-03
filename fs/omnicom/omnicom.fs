@@ -1,7 +1,7 @@
 \ OmniCom UI — feed-first operator shell (Phase 0 empty but real).
 \ Layout: header | network tiles | feed | footer. Host owns termios; we paint ANSI.
 IN: omnicom
-USING: actors system omnicom.host ;
+USING: actors system omnicom.host frames ;
 
 message tty-key ( byte -- )
 message serial-received ( id addr len -- )
@@ -58,7 +58,7 @@ variable prev-cols
 : reset-attr ( -- )  s\" \x1b[0m" tw ;
 : bold ( -- )  s\" \x1b[1m" tw ;
 : dim ( -- )  s\" \x1b[2m" tw ;
-: reverse ( -- )  s\" \x1b[7m" tw ;
+: rev-vid ( -- )  s\" \x1b[7m" tw ;
 : cyan ( -- )  s\" \x1b[36m" tw ;
 : green ( -- )  s\" \x1b[32m" tw ;
 : yellow ( -- )  s\" \x1b[33m" tw ;
@@ -171,7 +171,7 @@ create hch 1 allot
 
 \ ---- drawing --------------------------------------------------------------
 : draw-header ( -- )
-    1 1 goto reverse bold
+    1 1 goto rev-vid bold
     $clear
     s" OmniCom  0.0.1  operator shell" $+
     $@ cols @ 1- put-field
@@ -248,7 +248,7 @@ create hch 1 allot
     $@ ;
 
 : draw-footer ( -- )
-    footer-row 1 goto reverse
+    footer-row 1 goto rev-vid
     footer-text cols @ 1- put-field
     reset-attr
     el ;
