@@ -19,8 +19,13 @@ python3 tools/mt-check.py                           # mt-check ok
 Both checks run with `CLANKFORTH_STRICT=1`, so a stack-effect warning is an
 error. The build has no warnings at all.
 
-Against real radios it has been proved both ways: the T1000-E receives a
-message sent by the Heltec V3 over LoRa, and sends one back.
+Against real radios it has been proved both ways:
+
+- **MeshCore**: the T1000-E receives a message sent by a Heltec V3 over LoRa,
+  and sends one back.
+- **Meshtastic**: the T1000-E decodes a message sent by a Station G3 - plain
+  ascii, the letters that are also commands, punctuation, eighty characters
+  and UTF-8 all byte-exact - and the TUI shows it in the transcript.
 
 ## What moved under everyone's feet
 
@@ -51,40 +56,25 @@ Two things to know before touching the tests or the UI:
 - **The UI's paint goes to the terminal**, not to stdout. `omnicom > file` will
   not capture the screen. It is a TUI that owns the terminal now.
 
+## Closed since this was written
+
+- **The UI runs on frames.** It now redraws when something changes, as the
+  message that changed it is handled, so it works under `serve`.
+- **The Meshtastic actor reads protobuf by hand.** It uses `pb-decode` now:
+  the hand-rolled walker and its scratch fields are gone.
+
+Both are proved against real radios - see below.
+
 ## The gaps, in the order worth doing them
 
-### 1. The UI still runs on frames, so it is not a script yet
-
-This is the last thing between OmniCom and **no C host at all**: it could be a
-script for the `clankforth` tool, with the tool's `serve` doing the loop.
-
-But `serve` runs rounds, and under rounds **`tick` is never sent** - and the
-UI redraws on `tick` (`fs/omnicom/omnicom.fs`, `on tick`). So the UI has to
-redraw *when something changed*, as the message that changed it is handled.
-That is ClankForth's own rule (`CLAUDE.md`: "rounds, not frames ... redraw
-when something changed").
-
-It touches the UI's structure, so it is worth doing with the UI's author.
-
-### 2. The Meshtastic actor reads protobuf by hand
-
-`fs/meshtastic/meshtastic.fs` walks the wire format itself: about 230 lines, and
-**27 of the actor's 42 state fields are a walk's scratch** (`mt-vp`, `mt-dp`,
-`mt-pp`, ...). ClankForth has `pb-decode` for exactly this - "read without
-~30 fields of a loop's scratch", as its changelog says. `pb-decode` gives a
-message as a map of field number to value; a message within is a length's
-bytes, decoded again.
-
-The same file's `mt-varint` is the hand-rolled one underneath.
-
-### 3. A send is not confirmed by the radio
+### 1. A send is not confirmed by the radio
 
 `[mc] sent` means the frame was written to the port, not that the radio
 accepted it. The radio does answer (`writeOKFrame`, a `RESP_CODE_OK` frame),
 but the framer ignores type 0, and an error frame surfaces as `[mc] err N`
 with nothing tying it to the send that caused it.
 
-### 4. Smaller things
+### 2. Smaller things
 
 - The timestamp in a channel text is 0. The reference client sends the host's
   clock. It is accepted on the public channel, and the firmware overrides the
@@ -92,12 +82,13 @@ with nothing tying it to the send that caused it.
   failure. Peers' replay windows would see the epoch.
 - The UI's feed is a fixed ring of bytes in the actor's state. ClankForth's
   rule: "a feed, a log, a history: a list of strings, not a fixed ring of
-  bytes in the state".
+  bytes in the state". The per-stream transcripts are the same shape.
 - The scripts build text with `$clear $+ $@` in about 34 places. ClankForth
   says to use `[: ... ;] build` or `"{} of {}" format`. Note that the `$`
   buffer is **per task** (see below), so this is tidiness rather than a bug.
-- The Meshtastic actor reads only portnum 1 (a direct text). A channel text
-  (portnum 3) is dropped.
+- The Meshtastic actor reads only portnum 1 (`TEXT_MESSAGE_APP`), which is
+  both a direct text and a channel text. Other portnums - a position, a node
+  info - are ignored.
 
 ## The gotchas that are not visible in the code
 
@@ -134,15 +125,28 @@ with nothing tying it to the send that caused it.
 
 | radio | port | node | firmware |
 |-------|------|------|----------|
-| Seeed T1000-E (nRF52840) | `/dev/ttyACM0` | `Test` | MeshCore v1.19.0-a292187, `companion_radio_usb` |
-| Heltec V3 (ESP32) | `/dev/ttyUSB0` | `Zyn` | MeshCore v1.19.0-a292187 |
+| Seeed T1000-E (nRF52840) | `/dev/ttyACM0` | 4032702800 | Meshtastic 2.8.2.d5f1619 |
+| Station G3 (nRF52840) | `/dev/ttyACM1` | 2903150001 | Meshtastic 2.8.2.d5f1619 |
 
-They reach each other on the desk. They do not reach the nearest mesh - that
-is distance, not a weak transmitter.
+Both are on Meshtastic now. They reach each other on the desk; they do not
+reach the nearest mesh - that is distance, not a weak transmitter.
 
-A Station G3 (nRF52840) running Meshtastic 2.8.2.d5f1619 was flashed and
-proved too - that is the target for the Meshtastic actor. It is unplugged at
-the moment; its package is in `vendor/meshtastic-firmware/`.
+A channel message needs no contact, only the default channel both are on, so
+one radio can send to the other with nothing set up:
+
+```
+meshtastic --port /dev/ttyACM1 --ch-index 0 --sendtext "hello"
+```
+
+That is how the Meshtastic decode was proved: plain ascii, the letters that
+are also commands, punctuation, an eighty character message and UTF-8 (accented
+latin, a tick, CJK) all came through byte-exact; a burst of five in a row all
+arrived; and a message over the 160 byte cap is cut to the cap without an
+error.
+
+The MeshCore pair - the T1000-E and a Heltec V3 on `/dev/ttyUSB0` - is what
+the MeshCore handoff describes, and the pty check covers that path without
+hardware.
 
 To flash a MeshCore firmware onto a T1000-E:
 
@@ -161,7 +165,7 @@ The package is in `vendor/meshcore-firmware/`; the source is cloned at
   carries a copy as `CLAUDE.md`. It is the notes for a program built on
   ClankForth, and it is worth reading before writing Forth here: it names
   several things this project was doing the other way (state fields as
-  scratch, `$clear $+ $@`, a fixed ring for a feed, frames instead of rounds).
+  scratch, `$clear $+ $@`, a fixed ring for a feed).
 - **One of its statements is out of date.** It says the `$clear $+ $@` buffer
   is "a shared buffer ... which every actor shares". It has been **per task
   since ClankForth 0.6.0** (2026-11-24): the buffer belongs to the task, and
