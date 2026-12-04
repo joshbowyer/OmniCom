@@ -393,7 +393,9 @@ end-state
         -1 dirty !
         exit
     then
-    b 32 127 within if
+    \ every byte a message can hold, not just the ASCII ones: a UTF-8 letter
+    \ arrives as bytes over 127, and dropping them left "ünïcödé" as "ncd"
+    b 32 256 within if
         f draft-len@ LINE-MAX 1- < if
             b  f draft-addr f draft-len@ +  c!
             f draft-len@ 1+ f draft-len!
@@ -447,7 +449,7 @@ shared-variable mt-actor
             s" [sys] send not wired" feed-push
             exit
         then
-        b 8 = b 127 = or  b 32 127 within  or if
+        b 8 = b 127 = or  b 32 256 within  or if
             b handle-compose-char exit
         then
         exit

@@ -252,8 +252,20 @@ def check_tcp():
     return fail, text, wire.hex()
 
 
-# First send, id 1, text "yo". Channel 0 is omitted (the primary channel).
-YO_FRAME = bytes.fromhex("94c300160a1415ffffffff220608011202796f35010000005846")
+# The first send: text "yo", channel 0 omitted (the primary channel). The
+# packet id is left open: the radio drops an id it has seen, so the actor
+# picks a fresh one each time, the way the reference client does.
+YO_PREFIX = bytes.fromhex("94c300160a1415ffffffff220608011202796f35")
+YO_SUFFIX = bytes.fromhex("5846")
+
+
+def yo_frame_in(data: bytes) -> bool:
+    """The send frame, wherever the id is: the prefix, four id bytes, the suffix."""
+    i = data.find(YO_PREFIX)
+    if i < 0:
+        return False
+    rest = data[i + len(YO_PREFIX):]
+    return len(rest) >= 6 and rest[4:6] == YO_SUFFIX and any(rest[:4])
 
 
 def send_check():
@@ -334,7 +346,7 @@ def send_check():
                     write_all(ui_m, b"\x02yo\r")
                     armed = True
                 continue
-            if YO_FRAME in serial and b"[mt] sent" in out:
+            if yo_frame_in(serial) and b"[mt] sent" in out:
                 ok = True
                 break
         else:

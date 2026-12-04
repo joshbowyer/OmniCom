@@ -62,8 +62,11 @@ Two things to know before touching the tests or the UI:
   message that changed it is handled, so it works under `serve`.
 - **The Meshtastic actor reads protobuf by hand.** It uses `pb-decode` now:
   the hand-rolled walker and its scratch fields are gone.
+- **Meshtastic can send.** The focused draft goes out as a channel text.
+- **A MeshCore send is counted as sent only after the radio says so**
+  (`PACKET_OK`), so `[mc] sent` means the radio took it.
 
-Both are proved against real radios - see below.
+All are proved against real radios - see below.
 
 ## The gaps, in the order worth doing them
 
@@ -93,6 +96,18 @@ later slice adds one.
   info - are ignored.
 
 ## The gotchas that are not visible in the code
+
+- **The Meshtastic radio drops a packet whose id it has seen.** A plain
+  counter is not enough: the counter starts again at 1 on every start, and
+  the radio still remembers the last run's ids, so the sends are discarded
+  silently - the radio transmits nothing and says nothing. The id has to be
+  fresh each time. The reference client mixes a counter in the low ten bits
+  with twenty-two random bits above, so a restart cannot reuse them; that is
+  what `mt-next-id` does now. The symptom is easy to miss: the frame on the
+  wire is right, the write succeeds, and nothing arrives.
+- **A text is bytes, not characters.** The compose box takes bytes, so a
+  UTF-8 letter arrives as bytes over 127. Taking only 32..127 left
+  "ünïcödé" as "ncd" - and the message went out that way.
 
 - **The MeshCore frame prefix is direction-dependent**, and the two directions
   are not symmetric: host to device is `<` (0x3c), device to host is `>`

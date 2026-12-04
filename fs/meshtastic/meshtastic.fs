@@ -283,8 +283,14 @@ end-state
     u 24 rshift 255 and b b-push ;
 
 \ Never 0: the radio drops an id of 0. First send is 1.
+\ The radio also drops an id it has seen, so the id must not repeat: a plain
+\ counter starts again at 1 on every start and the radio still remembers the
+\ last run's ids. The reference client mixes a counter in the low ten bits
+\ with twenty-two random bits above, so a restart cannot reuse them.
 : mt-next-id ( -- u )
-    mt-pktid @ 1+
+    mt-pktid @ 1+ $3FF and
+    $400000 random 10 lshift
+    or
     dup 0= if drop 1 then
     dup mt-pktid ! ;
 
