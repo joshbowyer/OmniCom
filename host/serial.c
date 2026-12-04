@@ -69,25 +69,25 @@ static void close_port(int id) {
     sPorts[id].path[0] = 0;
 }
 
-/* serial-open ( path-addr path-len baud -- id | -1 )
- * The path is its bytes' address, not a string's reference: the script asks
- * for `s-bytes` (ClankForth: a host's prim that reads text asks the script
- * for the bytes). */
+/* serial-port-open ( path-addr path-len baud -- id | -1 )
+ * The path is text: a string's reference or an address, whichever the script
+ * gave (forth_pop_text: what every text word takes). */
 static void p_serial_open(Forth *f, Word *w) {
     Cell baud = forth_pop(f);
-    Cell len = forth_pop(f);
-    Cell addr = forth_pop(f);
-    char path[256];
+    size_t len = 0;
+    const char *path = forth_pop_text(f, &len, "serial-port-open");
+    char buf[256];
     int slot, fd;
     struct termios tio;
     (void)w;
 
-    if (len <= 0 || len >= (Cell)sizeof(path) || addr == 0) {
+    if (len == 0 || len >= sizeof(buf)) {
         forth_push(f, -1);
         return;
     }
-    memcpy(path, (const void *)(uintptr_t)addr, (size_t)len);
-    path[len] = 0;
+    memcpy(buf, path, len);
+    buf[len] = 0;
+    path = buf;
 
     slot = alloc_slot();
     if (slot < 0) {
@@ -127,26 +127,26 @@ static void p_serial_open(Forth *f, Word *w) {
     forth_push(f, slot);
 }
 
-/* serial-close ( id -- ) */
+/* serial-port-close ( id -- ) */
 static void p_serial_close(Forth *f, Word *w) {
     Cell id = forth_pop(f);
     (void)w;
     close_port((int)id);
 }
 
-/* serial-write ( id addr len -- n | -1 ) */
+/* serial-port-write ( id addr len -- n | -1 ) */
 static void p_serial_write(Forth *f, Word *w) {
-    Cell len = forth_pop(f);
-    Cell addr = forth_pop(f);
+    size_t len = 0;
+    const char *data = forth_pop_text(f, &len, "serial-port-write");
     Cell id = forth_pop(f);
     ssize_t n;
     (void)w;
 
-    if (!valid_id(id) || len < 0 || addr == 0) {
+    if (!valid_id(id)) {
         forth_push(f, -1);
         return;
     }
-    n = write(sPorts[id].fd, (const void *)(uintptr_t)addr, (size_t)len);
+    n = write(sPorts[id].fd, data, len);
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             forth_push(f, 0);
@@ -158,7 +158,7 @@ static void p_serial_write(Forth *f, Word *w) {
     forth_push(f, (Cell)n);
 }
 
-/* serial-read ( id addr len -- n | -1 )  non-blocking */
+/* serial-port-read ( id addr len -- n | -1 )  non-blocking */
 static void p_serial_read(Forth *f, Word *w) {
     Cell len = forth_pop(f);
     Cell addr = forth_pop(f);
@@ -166,11 +166,11 @@ static void p_serial_read(Forth *f, Word *w) {
     ssize_t n;
     (void)w;
 
-    if (!valid_id(id) || len < 0 || addr == 0) {
+    if (!valid_id(id) || len < 0) {
         forth_push(f, -1);
         return;
     }
-    n = read(sPorts[id].fd, (void *)(uintptr_t)addr, (size_t)len);
+    n = read(sPorts[id].fd, forth_memory(f, addr, (size_t)len), (size_t)len);
     if (n < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             forth_push(f, 0);
@@ -182,7 +182,7 @@ static void p_serial_read(Forth *f, Word *w) {
     forth_push(f, (Cell)n);
 }
 
-/* serial-owner! ( id actor -- ) */
+/* serial-port-owner! ( id actor -- ) */
 static void p_serial_owner(Forth *f, Word *w) {
     Cell actor = forth_pop(f);
     Cell id = forth_pop(f);
@@ -192,7 +192,7 @@ static void p_serial_owner(Forth *f, Word *w) {
     }
 }
 
-/* serial-fd ( id -- fd | -1 ) */
+/* serial-port-fd ( id -- fd | -1 ) */
 static void p_serial_fd(Forth *f, Word *w) {
     Cell id = forth_pop(f);
     (void)w;
@@ -201,9 +201,14 @@ static void p_serial_fd(Forth *f, Word *w) {
 
 void omnicom_serial_bind(Forth *f) {
     int i;
-    Word *w;
-    Vocab *was = forth_current(f);
-    Vocab *v = forth_vocab(f, "omnicom.host");
+    static const ForthHostWord words[] = {
+        {"serial-port-open", p_serial_open, "( path-addr path-len baud -- id )"},
+        {"serial-port-close", p_serial_close, "( id -- )"},
+        {"serial-port-write", p_serial_write, "( id addr len -- n )"},
+        {"serial-port-read", p_serial_read, "( id addr len -- n )"},
+        {"serial-port-owner!", p_serial_owner, "( id actor -- )"},
+        {"serial-port-fd", p_serial_fd, "( id -- fd )"},
+    };
 
     for (i = 0; i < OMNICOM_SERIAL_MAX; i++) {
         sPorts[i].fd = -1;
@@ -211,23 +216,9 @@ void omnicom_serial_bind(Forth *f) {
         sPorts[i].path[0] = 0;
     }
 
-    forth_set_current(f, v); /* scripts: USING: omnicom.host ; */
-    v->state = VOCAB_LOADED;
-
-    w = forth_prim(f, "serial-open", p_serial_open);
-    forth_set_effect(f, w, "( path-bytes-addr path-len baud -- id )");
-    w = forth_prim(f, "serial-close", p_serial_close);
-    forth_set_effect(f, w, "( id -- )");
-    w = forth_prim(f, "serial-write", p_serial_write);
-    forth_set_effect(f, w, "( id addr len -- n )");
-    w = forth_prim(f, "serial-read", p_serial_read);
-    forth_set_effect(f, w, "( id addr len -- n )");
-    w = forth_prim(f, "serial-owner!", p_serial_owner);
-    forth_set_effect(f, w, "( id actor -- )");
-    w = forth_prim(f, "serial-fd", p_serial_fd);
-    forth_set_effect(f, w, "( id -- fd )");
-
-    forth_set_current(f, was);
+    /* scripts: USING: omnicom.host ; - the words are named serial-port-* so
+     * they cannot hide the system's own serial-open (net's) */
+    forth_host_words(f, "omnicom.host", words, sizeof(words) / sizeof(words[0]));
 }
 
 int omnicom_serial_poll(Forth *f) {

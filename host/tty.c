@@ -131,9 +131,15 @@ static void p_tty_isatty(Forth *f, Word *w) {
 }
 
 void omnicom_tty_bind(Forth *f) {
-    Word *w;
-    Vocab *was = forth_current(f);
-    Vocab *v = forth_vocab(f, "omnicom.host");
+    static const ForthHostWord words[] = {
+        {"tty-raw", p_tty_raw, "( -- flag )"},
+        {"tty-restore", p_tty_restore, "( -- )"},
+        {"tty-size", p_tty_size, "( -- rows cols )"},
+        {"tty-write", p_tty_write, "( addr len -- )"},
+        {"tty-read", p_tty_read, "( addr len -- n )"},
+        {"tty-owner!", p_tty_owner, "( actor -- )"},
+        {"tty-isatty", p_tty_isatty, "( -- flag )"},
+    };
 
     sRaw = 0;
     sOwner = -1;
@@ -141,25 +147,9 @@ void omnicom_tty_bind(Forth *f) {
     sKindKey = -1;
     stdin_nonblock();
 
-    forth_set_current(f, v); /* scripts: USING: omnicom.host ; */
-    v->state = VOCAB_LOADED;
-
-    w = forth_prim(f, "tty-raw", p_tty_raw);
-    forth_set_effect(f, w, "( -- flag )");
-    w = forth_prim(f, "tty-restore", p_tty_restore);
-    forth_set_effect(f, w, "( -- )");
-    w = forth_prim(f, "tty-size", p_tty_size);
-    forth_set_effect(f, w, "( -- rows cols )");
-    w = forth_prim(f, "tty-write", p_tty_write);
-    forth_set_effect(f, w, "( addr len -- )");
-    w = forth_prim(f, "tty-read", p_tty_read);
-    forth_set_effect(f, w, "( addr len -- n )");
-    w = forth_prim(f, "tty-owner!", p_tty_owner);
-    forth_set_effect(f, w, "( actor -- )");
-    w = forth_prim(f, "tty-isatty", p_tty_isatty);
-    forth_set_effect(f, w, "( -- flag )");
-
-    forth_set_current(f, was);
+    /* scripts: USING: omnicom.host ; - the words are named tty-* so they
+     * cannot hide the system's own terminal-* (net's) */
+    forth_host_words(f, "omnicom.host", words, sizeof(words) / sizeof(words[0]));
 }
 
 int omnicom_tty_poll(Forth *f) {

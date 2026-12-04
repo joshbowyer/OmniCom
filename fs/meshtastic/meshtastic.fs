@@ -90,9 +90,9 @@ end-state
 
 : mt-handshake ( -- )
     mt-link @ 1 = if
-        mt-id @ mt-handshake-bytes serial-write
+        mt-id @ mt-handshake-bytes serial-port-write
         38 = if  exit  then
-        mt-id @ 0< 0= if  mt-id @ serial-close  then
+        mt-id @ 0< 0= if  mt-id @ serial-port-close  then
         -1 mt-id !
         0 mt-link !
         ST-ERR mt-status
@@ -110,8 +110,8 @@ end-state
         2drop
         exit
     then
-    s-bytes            \ the path by its bytes' address: the host prim reads memory
-    115200 serial-open
+
+    115200 serial-port-open
     dup 0< if
         drop
         -1 mt-id !
@@ -120,7 +120,7 @@ end-state
         exit
     then
     mt-id !
-    mt-id @ self serial-owner!
+    mt-id @ self serial-port-owner!
     1 mt-link !
     ST-DOWN mt-status
     s" [mt] serial open" mt-feed
@@ -490,7 +490,7 @@ end-state
 
 \ ---- the actor ---------------------------------------------------------------
 : mt-close-serial ( -- )
-    mt-id @ 0< 0= if  mt-id @ serial-close  then
+    mt-id @ 0< 0= if  mt-id @ serial-port-close  then
     -1 mt-id ! ;
 
 : mt-try-env ( -- )

@@ -32,14 +32,14 @@ end-state
 
 \ slot 0 is a valid serial id, so an unset id is -1, never 0
 : mc-close ( -- )
-    mc-id @ 0< 0= if  mc-id @ serial-close  then
+    mc-id @ 0< 0= if  mc-id @ serial-port-close  then
     -1 mc-id ! ;
 
 \ '<' le16(15) 0x01 + 7 zero bytes + "omnicom"
 : mc-app-start ( -- )
     mc-id @
     s\" \x3c\x0f\x00\x01\x00\x00\x00\x00\x00\x00\x00omnicom"
-    serial-write
+    serial-port-write
     18 = if  exit  then
     mc-close
     ST-ERR mc-status
@@ -50,7 +50,7 @@ end-state
     mc-wait @ if  exit  then
     mc-id @
     s\" \x3c\x01\x00\x0a"
-    serial-write
+    serial-port-write
     4 = if
         1 mc-wait !
         exit
@@ -211,8 +211,8 @@ end-state
         mc-stub
         exit
     then
-    s-bytes            \ the path by its bytes' address: the host prim reads memory
-    115200 serial-open
+
+    115200 serial-port-open
     dup 0< if
         drop
         -1 mc-id !
@@ -221,7 +221,7 @@ end-state
         exit
     then
     mc-id !
-    mc-id @ self serial-owner!
+    mc-id @ self serial-port-owner!
     s" [mc] serial open" mc-feed
     mc-app-start ;
 
@@ -269,7 +269,7 @@ behaviour meshcore-companion
           NET-MC 0 ui-actor send send-result
           exit
       then
-      mc-id @ frame b-data serial-write
+      mc-id @ frame b-data serial-port-write
       10 n + = if
           s" [mc] sent" mc-feed
           NET-MC 1 ui-actor send send-result

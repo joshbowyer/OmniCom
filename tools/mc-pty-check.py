@@ -87,6 +87,7 @@ def receive_check() -> int:
 
     env = os.environ.copy()
     env["OMNICOM_ROOT"] = ROOT
+    env["CLANKFORTH_STRICT"] = "1"   # a stack-effect warning is an error here
     env["OMNICOM_MC_SERIAL"] = slave_name
     env["OMNICOM_MC_TRACE"] = "1"
 

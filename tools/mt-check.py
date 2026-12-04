@@ -50,6 +50,7 @@ BAD = (
 def child_env(**extra):
     env = os.environ.copy()
     env["OMNICOM_ROOT"] = ROOT
+    env["CLANKFORTH_STRICT"] = "1"   # a stack-effect warning is an error here
     env["OMNICOM_MT_TRACE"] = "1"
     for name in ("OMNICOM_MT_SERIAL", "OMNICOM_MT_TCP", "OMNICOM_MC_SERIAL", "OMNICOM_MC_TRACE"):
         env.pop(name, None)
