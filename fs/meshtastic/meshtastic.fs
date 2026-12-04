@@ -3,7 +3,7 @@
 \ library: the frame's fields are walked by hand, and only my_info's node number
 \ and config_complete are read. With no device: a stub, so --smoke stays green.
 IN: meshtastic
-USING: actors system omnicom.host omnicom net ;
+USING: actors system omnicom net ;
 
 \ The framer's phases: 0 hunt 0x94, 1 expect 0xC3, 2 len hi, 3 len lo, 4 body.
 \ The link: 0 none, 1 serial, 2 tcp.

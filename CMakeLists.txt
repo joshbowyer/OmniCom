@@ -18,7 +18,6 @@ add_subdirectory("${CLANKFORTH_DIR}" "${CMAKE_BINARY_DIR}/clankforth")
 
 add_executable(omnicom
   host/main.c
-  host/tty.c
 )
 target_include_directories(omnicom PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/host")
 target_link_libraries(omnicom PRIVATE clankforth)

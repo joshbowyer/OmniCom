@@ -17,10 +17,10 @@ Side-by-side radios need separate hardware.
 ```
 ┌─────────────────────────────────────────────┐
 │  C host (omnicom)                           │
-│  serial poll + tty poll + forth_net_poll     │
+│  forth_net_poll (the devices are its own)    │
 │  + actor frames (~16ms)                     │
 └───────────────┬─────────────────────────────┘
-                │ prims: tty-* (serial is ClankForth's)
+                │ (the devices are ClankForth's)
                 ▼
 ┌─────────────────────────────────────────────┐
 │  Forth actors                               │
@@ -38,8 +38,7 @@ Declared in Forth; C looks up kinds after scripts load:
 
 | kind | args | source |
 |------|------|--------|
-| `tty-key` | byte | host tty poll → UI owner |
-| `net-received` | conn | the net vocabulary's: the serial port and the socket |
+| `net-received` | conn | the net vocabulary's: the terminal, the serial port, the socket |
 | `net-closed` | conn | the net vocabulary's |
 | `feed-line` | addr len tag | any net actor → UI |
 | `net-status` | net status | any net actor → UI |
@@ -50,7 +49,7 @@ No shared crypto or routing across nets.
 
 | # | goal |
 |---|------|
-| 0 | Host serial+tty, empty feed/tiles UI, MeshCore actor stub |
+| 0 | The system's devices, empty feed/tiles UI, MeshCore actor stub |
 | 1 | MeshCore companion serial framing |
 | 2 | Meshtastic protobuf subset over serial/TCP |
 | 3 | Reticulum via existing stack (TCP/Local), managed runtime |
@@ -68,7 +67,7 @@ Under `vendor/` for reference and future bridges only — not linked into the Ph
 
 | Forth | C host |
 |-------|--------|
-| UI state, feed, commands | termios serial + raw tty |
+| UI state, feed, commands | the terminal, raw |
 | Protocol framers / actors | poll loop + `forth_net_poll` |
 | Config load | optional later: spawn bridges |
 

@@ -216,10 +216,6 @@ def send_check() -> int:
     radio_s = -1
     os.set_blocking(radio_m, False)
 
-    ui_m, ui_s = pty.openpty()
-    os.set_blocking(ui_m, False)
-    ui_in = os.dup(ui_s)
-
     env = os.environ.copy()
     env["OMNICOM_ROOT"] = ROOT
     env["OMNICOM_MC_SERIAL"] = radio_name
@@ -228,18 +224,41 @@ def send_check() -> int:
     env.pop("OMNICOM_MT_TCP", None)
     env.pop("OMNICOM_MT_TRACE", None)
 
-    proc = subprocess.Popen(
-        [BIN],
-        cwd=ROOT,
-        stdin=ui_in,
-        stdout=ui_s,
-        stderr=subprocess.STDOUT,
-        env=env,
-    )
-    os.close(ui_s)
-    os.close(ui_in)
-    ui_s = -1
-    ui_in = -1
+    # The terminal is the program's own now, and on Linux that is /dev/tty: the
+    # controlling terminal. A pty given as stdin is not one, so the child is
+    # forked with the pty as its controlling terminal (pty.fork does that).
+    pid, ui_m = pty.fork()
+    if pid == 0:
+        os.chdir(ROOT)
+        try:
+            os.execve(BIN, [BIN], env)
+        finally:
+            os._exit(127)
+    os.set_blocking(ui_m, False)
+
+    class Proc:
+        """Just enough of Popen for this check: the pid and its status."""
+
+        def poll(self):
+            try:
+                done, _ = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                return 0
+            return done if done else None
+
+        def send_signal(self, sig):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+        def wait(self, timeout=None):
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+
+    proc = Proc()
 
     serial = bytearray()
     out = bytearray()

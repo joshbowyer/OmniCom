@@ -1,9 +1,8 @@
 \ OmniCom UI — four streams, one focused transcript, compose bound to focus.
 \ Layout: header | 4 tiles | stream+dest | transcript | compose | footer.
 IN: omnicom
-USING: actors system omnicom.host frames ;
+USING: actors system frames net ;
 
-message tty-key ( byte -- )
 message serial-received ( id addr len -- )
 message serial-closed ( id -- )
 message feed-line ( addr len -- )
@@ -36,6 +35,8 @@ state: ui-state
     cell field rows
     cell field cols
     cell field ui-ready
+    cell field ui-conn          \ the terminal's connection (-1 none)
+    cell field ui-count         \ the bytes taken from the terminal
     cell field dirty
     cell field help-on          \ 1 = show help overlay hint in footer
     cell field feed-count       \ how many lines stored (cap FEED-MAX)
@@ -63,7 +64,7 @@ end-state
 : net-st! ( n i -- )  cells net-st + ! ;
 
 \ ---- tty helpers ----------------------------------------------------------
-: tw ( addr len -- )  tty-write ;
+: tw ( addr len -- )  ui-conn @ net-write ;
 
 : cls ( -- )  s\" \x1b[2J\x1b[H" tw ;
 : hide-cursor ( -- )  s\" \x1b[?25l" tw ;
@@ -216,7 +217,7 @@ end-state
 
 : fit-size ( r c -- r' c' )  40 max swap  8 max swap ;
 
-: measure ( -- )  tty-size fit-size  cols ! rows ! ;
+: measure ( -- )  terminal-size fit-size  cols ! rows ! ;
 
 \ ---- drawing --------------------------------------------------------------
 : draw-header ( -- )
@@ -327,7 +328,7 @@ end-state
     0 dirty ! ;
 
 : maybe-resize ( -- )
-    tty-size fit-size {: r c :}
+    terminal-size fit-size {: r c :}
     r prev-rows @ = c prev-cols @ = and if exit then
     r rows ! c cols !  -1 dirty ! ;
 
@@ -347,7 +348,7 @@ end-state
     s" [sys] MeshCore and Meshtastic can connect; Reticulum and JS8 are off" feed-push ;
 
 \ ---- input ----------------------------------------------------------------
-: quit-ui ( -- )  show-cursor alt-off reset-attr tty-restore bye ;
+: quit-ui ( -- )  show-cursor alt-off reset-attr bye ;
 
 : focused-scroll-up ( -- )
     focused @ {: f :}
@@ -461,6 +462,10 @@ shared-variable mc-actor
     then
     0 esc-state ! ;
 
+\ the terminal's bytes: each key as it comes
+: ui-keys ( addr len -- )
+    0 ?do dup c@ handle-key 1+ loop drop ;
+
 \ ---- ui actor -------------------------------------------------------------
 behaviour ui
   on spawned ( -- )
@@ -475,9 +480,8 @@ behaviour ui
       seed-nets
       seed-feed
       -1 dirty !
-      tty-isatty if
-          tty-raw drop
-          self tty-owner!
+      terminal? if
+          terminal-open ui-conn !
           alt-on
           self subscribe tick
           -1 ui-ready !
@@ -493,7 +497,15 @@ behaviour ui
       maybe-resize
       dirty @ if draw-screen then ;
 
-  on tty-key ( byte -- )  handle-key ;
+  \ the terminal's bytes: each key as it comes
+  on net-received ( conn -- )
+      dup ui-conn @ <> if  drop exit  then
+      dup net-input
+      dup ui-count !
+      ui-keys
+      ui-count @ swap net-consume ;
+
+  on terminal-resized ( conn -- )  drop -1 dirty ! ;
 
   on feed-line ( addr len -- )  feed-push ;
 
@@ -503,7 +515,7 @@ behaviour ui
       a n net net-feed-push
       net focused @ <> if  net unread@ 1+ net unread!  then
       -1 dirty !
-      tty-isatty 0= if
+      ui-ready @ 0= if
           s" omnicom: stream " type
           net net-tag type
           s"  " type
@@ -526,7 +538,7 @@ behaviour ui
       then ;
 
   on killed ( -- )
-      show-cursor alt-off reset-attr tty-restore ;
+      ui-ready @ if  show-cursor alt-off reset-attr  then ;
 end-behaviour
 
 shared-variable ui-id

@@ -1,7 +1,7 @@
 \ MeshCore companion transport — handshake plus one pulled message.
 \ No device path: same stub as Phase 0, so --smoke stays green.
 IN: meshcore
-USING: actors system omnicom.host omnicom net ;
+USING: actors system omnicom net ;
 
 \ phases: 0 hunt '>', 1 len lo, 2 len hi, 3 body. Reset after each frame.
 state: mc-state
