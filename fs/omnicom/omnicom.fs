@@ -9,6 +9,7 @@ message feed-line ( addr len -- )
 message net-status ( net status -- )
 message stream-line ( addr len net -- )  \ chat ingress; status uses feed-line
 message mc-send ( text -- )
+message mt-send ( text -- )
 message send-result ( net ok -- )
 
 \ ---- layout / state -------------------------------------------------------
@@ -402,6 +403,8 @@ end-state
 
 shared-variable mc-actor
 -1 mc-actor !
+shared-variable mt-actor
+-1 mt-actor !
 
 \ The commands are on control keys, so every printable character can be typed:
 \ a letter that is also a command (q, h, g, r, ?, a digit) went into the
@@ -429,6 +432,16 @@ shared-variable mc-actor
                 then
                 focused @ draft-addr focused @ draft-len@ >string drop
                 mc-actor @ send mc-send
+                exit
+            then
+            focused @ NET-MT = if
+                focused @ draft-len@ 0= if exit then
+                mt-actor @ 0< if
+                    s" [mt] send failed" feed-push
+                    exit
+                then
+                focused @ draft-addr focused @ draft-len@ >string drop
+                mt-actor @ send mt-send
                 exit
             then
             s" [sys] send not wired" feed-push
@@ -523,9 +536,9 @@ behaviour ui
 
   on send-result ( net ok -- )
       {: net ok :}
-      net NET-MC <> if exit then
+      net dup NET-MC = swap NET-MT = or 0= if exit then
       ok 1 = if
-          0 NET-MC draft-len!
+          0 net draft-len!
           -1 dirty !
       then
       paint ;

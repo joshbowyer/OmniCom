@@ -1,7 +1,8 @@
 \ Meshtastic companion transport — Phase 2 first slice.
 \ One want-config handshake, one FromRadio reply read. No firmware. The frame's
 \ fields are read with pb-decode: my_info's node number, config_complete_id,
-\ and portnum 1 text. With no device: a stub, so --smoke stays green.
+\ and portnum 1 text. Channel text goes out the same way: portnum 1,
+\ broadcast, no ack. With no device: a stub, so --smoke stays green.
 IN: meshtastic
 USING: actors system omnicom net protobuf ;
 
@@ -24,6 +25,7 @@ state: mt-state
     cell field mt-lastc        \ ... the last colon
     cell field mt-count        \ the bytes taken from the net buffer
     cell field mt-bad          \ 1: the frame is dropped
+    cell field mt-pktid        \ last outbound packet id; 0 means none yet
     512 field mt-rx
     96 field mt-line
     128 field mt-host
@@ -261,6 +263,31 @@ end-state
     repeat
     2drop ;
 
+\ A length under 128 is one byte. 128..16383 is two: the low 7 bits with the
+\ continuation bit, then the rest. Text is capped at 160, so two bytes is enough.
+: mt-push-var ( n b -- )
+    {: n b :}
+    n 127 u> if
+        n 127 and 128 or b b-push
+        n 7 rshift b b-push
+    else
+        n b b-push
+    then ;
+
+\ fixed32, little-endian. MeshPacket to and id are this, not a varint.
+: mt-push-u32 ( u b -- )
+    {: u b :}
+    u 255 and b b-push
+    u 8 rshift 255 and b b-push
+    u 16 rshift 255 and b b-push
+    u 24 rshift 255 and b b-push ;
+
+\ Never 0: the radio drops an id of 0. First send is 1.
+: mt-next-id ( -- u )
+    mt-pktid @ 1+
+    dup 0= if drop 1 then
+    dup mt-pktid ! ;
+
 \ ---- the actor ---------------------------------------------------------------
 : mt-close-serial ( -- )
     mt-conn @ 0< 0= if  mt-conn @ net-close  then
@@ -282,6 +309,7 @@ behaviour meshtastic-node
   on spawned ( -- )
       -1 mt-conn !
       0 mt-link !
+      0 mt-pktid !
       mt-reset
       mt-try-env ;
 
@@ -312,9 +340,54 @@ behaviour meshtastic-node
       0 mt-link !
       ST-DOWN mt-status ;
 
+  \ Channel text. The radio fills from and the hop limit. Frame dies with the handler.
+  on mt-send ( text -- )
+      string
+      dup 160 > if drop 160 then
+      {: a n :}
+      <bytes> {: data :}
+      8 data b-push
+      1 data b-push
+      18 data b-push
+      n data mt-push-var
+      a n data b-append
+      <bytes> {: pkt :}
+      21 pkt b-push
+      255 pkt b-push
+      255 pkt b-push
+      255 pkt b-push
+      255 pkt b-push
+      34 pkt b-push
+      data b-data nip pkt mt-push-var
+      data b-data pkt b-append
+      53 pkt b-push
+      mt-next-id pkt mt-push-u32
+      88 pkt b-push
+      70 pkt b-push
+      <bytes> {: radio :}
+      10 radio b-push
+      pkt b-data nip radio mt-push-var
+      pkt b-data radio b-append
+      <bytes> {: frame :}
+      148 frame b-push
+      195 frame b-push
+      radio b-data nip
+      dup 8 rshift 255 and frame b-push
+      255 and frame b-push
+      radio b-data frame b-append
+      mt-conn @ 0< if
+          ST-ERR mt-status
+          s" [mt] send failed" mt-feed
+          NET-MT 0 ui-actor send send-result
+          exit
+      then
+      frame b-data mt-conn @ net-write
+      s" [mt] sent" mt-feed
+      NET-MT 1 ui-actor send send-result ;
+
   on killed ( -- )
       mt-close-serial ;
 end-behaviour
 
 : meshtastic-start ( -- )
-    meshtastic-node mt-state s" meshtastic" spawn drop ;
+    meshtastic-node mt-state s" meshtastic" spawn mt-actor ! ;

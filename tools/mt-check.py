@@ -252,13 +252,113 @@ def check_tcp():
     return fail, text, wire.hex()
 
 
+# First send, id 1, text "yo". Channel 0 is omitted (the primary channel).
+YO_FRAME = bytes.fromhex("94c300160a1415ffffffff220608011202796f35010000005846")
+
+
+def send_check():
+    """UI pty types Ctrl-2 then yo. The radio pty must see that one ToRadio frame."""
+    radio_m, radio_s = pty.openpty()
+    try:
+        radio_name = os.ttyname(radio_s)
+    finally:
+        os.close(radio_s)
+    os.set_blocking(radio_m, False)
+
+    env = child_env(OMNICOM_MT_SERIAL=radio_name)
+    pid, ui_m = pty.fork()
+    if pid == 0:
+        os.chdir(ROOT)
+        try:
+            os.execve(BIN, [BIN], env)
+        finally:
+            os._exit(127)
+    os.set_blocking(ui_m, False)
+
+    class Proc:
+        def poll(self):
+            try:
+                done, _ = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                return 0
+            return done if done else None
+
+        def send_signal(self, sig):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+        def wait(self, timeout=None):
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+
+    proc = Proc()
+    serial = bytearray()
+    out = bytearray()
+    armed = False
+    deadline = time.monotonic() + TIMEOUT
+    fail = None
+    ok = False
+
+    def read_fd(fd: int, buf: bytearray) -> None:
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            return
+        except OSError as exc:
+            if exc.errno != 5:
+                raise
+            return
+        if chunk:
+            buf.extend(chunk)
+
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                fail = "omnicom exited"
+                break
+            readable, _, _ = select.select([radio_m, ui_m], [], [], 0.05)
+            if radio_m in readable:
+                read_fd(radio_m, serial)
+            if ui_m in readable:
+                read_fd(ui_m, out)
+            text = out.decode("utf-8", "replace")
+            if any(bad in text for bad in ("[mt] send failed", "send not wired")):
+                fail = "send rejected"
+                break
+            if not armed:
+                if WANT_CONFIG in serial and b"OmniCom" in out:
+                    write_all(ui_m, b"\x02yo\r")
+                    armed = True
+                continue
+            if YO_FRAME in serial and b"[mt] sent" in out:
+                ok = True
+                break
+        else:
+            fail = "timeout" if armed else "timeout waiting for ui"
+    except Exception as exc:  # noqa: BLE001 - the check reports it
+        fail = f"{type(exc).__name__}: {exc}"
+    finally:
+        stop(proc)
+        os.close(radio_m)
+        os.close(ui_m)
+
+    text = out.decode("utf-8", "replace")
+    if not ok and fail is None:
+        fail = "not sent"
+    return fail, text, serial.hex()
+
+
 def main() -> int:
     if not os.path.isfile(BIN):
         print(f"FAIL: missing {BIN}", file=sys.stderr)
         return 1
 
     failed = False
-    for name, check in (("serial", check_serial), ("tcp", check_tcp)):
+    for name, check in (("serial", check_serial), ("tcp", check_tcp), ("send", send_check)):
         fail, text, wire = check()
         if fail:
             failed = True
