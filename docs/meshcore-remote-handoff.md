@@ -89,6 +89,17 @@ That is `CMD_SYNC_NEXT_MESSAGE`. It pulls until the device answers with a 1-byte
 
 The self-info reply is one frame: `>` , little-endian length, payload type `0x05`, then a 58-byte header, then the node name. The name is at offset 58 of the payload.
 
+A message frame starts with its type, then a header, then the text. Where the text starts, from the firmware's own frame building (`examples/companion_radio/MyMesh.cpp`):
+
+| type | what | text at |
+|------|------|---------|
+| `0x07` | contact message | 13, or 17 when signed |
+| `0x08` | channel message | 8 |
+| `0x10` | contact message, V3 | 16, or 20 when signed |
+| `0x11` | channel message, V3 | 11 |
+
+The V3 forms carry four extra bytes at the front (the type, the SNR and two reserved), which is where their four extra come from. A signed message carries a four-byte signature before the text.
+
 ## Success
 
 Handshake success:
@@ -106,7 +117,19 @@ Message success, only if something is queued or arrives while it is running:
 - more than one queued text can appear
 - no further sync after no-more
 
-The device pushes the waiting tickle (`0x83`) when it queues a message and the serial link is up, so this needs a peer node that can reach the radio, and a contact on the radio for the sender. A freshly flashed radio has no contacts and its queue stays empty, so the handshake is all that gets exercised.
+The device pushes the waiting tickle (`0x83`) when it queues a message and the serial link is up, so this needs a peer node that can reach the radio. **A channel message needs no contact** - only a shared channel - so two radios can be made to talk without setting anything up. A *direct* message does need the sender in the receiver's contacts.
+
+The sender's CLI prefixes a channel message with its own name (`<sender>: <text>`), and that prefix is part of the text on the wire, so it shows up in `[mc] msg` too. It is not the host adding it.
+
+Proven with two radios on one desk - a Seeed T1000-E on `/dev/ttyACM0` as the receiver and a Heltec V3 on `/dev/ttyUSB0` as the sender:
+
+```
+[mc] serial open
+[mc] up Test
+[mc] msg Zyn: hello-from-zyn
+```
+
+with `public hello-from-zyn` sent from the other radio's CLI. A freshly flashed radio has no contacts and its queue stays empty, so without a peer the handshake is all that gets exercised.
 
 ## Failure
 

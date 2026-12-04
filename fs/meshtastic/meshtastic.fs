@@ -228,8 +228,9 @@ end-state
 
 \ ---- the protobuf subset -----------------------------------------------------
 \ A varint: five bytes at most, seven bits each. The place in mt-vp, the value
-\ in mt-vv. A varint that doesn't finish drops the frame.
-: mt-varint ( addr end -- addr' value true | addr' false )
+\ in mt-vv. A varint that doesn't finish drops the frame. The failure exit
+\ leaves the place, a 0 and the flag: the callers drop all three.
+: mt-varint ( addr end -- addr' value true | addr' 0 false )
     {: a e :}
     a e >= if  a 0 false exit  then
     a mt-vp !
