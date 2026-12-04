@@ -37,6 +37,7 @@ cmake --build build
 | `vendor/` | cloned protocol references (MeshCore, Meshtastic, RNS, NomadNet, JS8-Tactical) |
 | `runtimes/` | future managed venvs / pinned tools |
 | `docs/ARCHITECTURE.md` | product + phase plan |
+| `docs/HANDOFF.md` | where the work is, and what is left |
 
 ## Doctrine
 
