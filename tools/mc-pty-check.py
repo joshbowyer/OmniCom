@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""PTY loopback for the MeshCore companion handshake and one pulled message.
+"""PTY loopback for the MeshCore companion handshake, one pulled message, and
+one public-channel send.
 
-No radio. Opens a pty, points OMNICOM_MC_SERIAL at the slave, and checks that
-omnicom sends APP_START, accepts a fake SELF_INFO, pulls one contact message,
-and stops on no-more.
+No radio. The receive test points OMNICOM_MC_SERIAL at a slave and checks
+APP_START, a fake SELF_INFO, one contact message, and stop on no-more. The
+send test uses a second pty as the UI and checks one channel-text frame.
 """
 
 import os
@@ -70,7 +71,7 @@ def write_all(fd: int, data: bytes) -> None:
         view = view[n:]
 
 
-def main() -> int:
+def receive_check() -> int:
     if not os.path.isfile(BIN):
         print(f"FAIL: missing {BIN}", file=sys.stderr)
         return 1
@@ -203,6 +204,122 @@ def main() -> int:
     if "[mc] err" in out.decode("utf-8", "replace"):
         print("FAIL: err after quiet", file=sys.stderr)
         dump()
+        return 1
+    return 0
+
+
+def send_check() -> int:
+    radio_m, radio_s = pty.openpty()
+    radio_name = os.ttyname(radio_s)
+    os.close(radio_s)
+    radio_s = -1
+    os.set_blocking(radio_m, False)
+
+    ui_m, ui_s = pty.openpty()
+    os.set_blocking(ui_m, False)
+    ui_in = os.dup(ui_s)
+
+    env = os.environ.copy()
+    env["OMNICOM_ROOT"] = ROOT
+    env["OMNICOM_MC_SERIAL"] = radio_name
+    env["OMNICOM_MC_TRACE"] = "1"
+    env.pop("OMNICOM_MT_SERIAL", None)
+    env.pop("OMNICOM_MT_TCP", None)
+    env.pop("OMNICOM_MT_TRACE", None)
+
+    proc = subprocess.Popen(
+        [BIN],
+        cwd=ROOT,
+        stdin=ui_in,
+        stdout=ui_s,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+    os.close(ui_s)
+    os.close(ui_in)
+    ui_s = -1
+    ui_in = -1
+
+    serial = bytearray()
+    out = bytearray()
+    want = bytes.fromhex("3c090003000000000000796f")
+    armed = False
+    deadline = time.monotonic() + TIMEOUT
+    fail = None
+    ok = False
+
+    def dump() -> None:
+        text = out.decode("utf-8", "replace")
+        print("--- ui ---", file=sys.stderr)
+        print(text, file=sys.stderr)
+        print("--- serial ---", file=sys.stderr)
+        print(serial.hex(), file=sys.stderr)
+
+    def read_fd(fd: int, buf: bytearray) -> None:
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            return
+        except OSError as exc:
+            if exc.errno != 5:
+                raise
+            return
+        if chunk:
+            buf.extend(chunk)
+
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                fail = f"omnicom exited {proc.returncode}"
+                break
+            readable, _, _ = select.select([radio_m, ui_m], [], [], 0.05)
+            if radio_m in readable:
+                read_fd(radio_m, serial)
+            if ui_m in readable:
+                read_fd(ui_m, out)
+            text = out.decode("utf-8", "replace")
+            if any(
+                bad in text
+                for bad in ("[mc] send failed", "[mc] err", "send not wired")
+            ):
+                fail = "send rejected"
+                break
+            if not armed:
+                if APP_START in serial and b"OmniCom" in out:
+                    write_all(ui_m, b"yo\r")
+                    armed = True
+                continue
+            if want in serial and b"[mc] sent" in out:
+                ok = True
+                break
+        else:
+            fail = "timeout" if armed else "timeout waiting for ui"
+    except Exception as exc:
+        fail = f"{type(exc).__name__}: {exc}"
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGKILL)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        os.close(radio_m)
+        os.close(ui_m)
+
+    if not ok:
+        print(f"FAIL: send {fail or 'not sent'}", file=sys.stderr)
+        dump()
+        return 1
+    return 0
+
+
+def main() -> int:
+    if not os.path.isfile(BIN):
+        print(f"FAIL: missing {BIN}", file=sys.stderr)
+        return 1
+    if receive_check() != 0:
+        return 1
+    if send_check() != 0:
         return 1
     print("mc-pty-check ok")
     return 0

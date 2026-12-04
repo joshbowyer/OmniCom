@@ -9,6 +9,8 @@ message serial-closed ( id -- )
 message feed-line ( addr len -- )
 message net-status ( net status -- )
 message stream-line ( addr len net -- )  \ chat ingress; status uses feed-line
+message mc-send ( text -- )
+message send-result ( net ok -- )
 
 \ ---- layout / state -------------------------------------------------------
 \ network slot ids (match net-status first arg)
@@ -399,6 +401,9 @@ end-state
         -1 dirty !
     then ;
 
+shared-variable mc-actor
+-1 mc-actor !
+
 : handle-key ( byte -- )
     {: b :}
     esc-state @ 0= if
@@ -414,6 +419,16 @@ end-state
         b [char] 4 = if 3 switch-focus exit then
         b 3 = if quit-ui exit then
         b 10 = b 13 = or if
+            focused @ NET-MC = if
+                focused @ draft-len@ 0= if exit then
+                mc-actor @ 0< if
+                    s" [mc] send failed" feed-push
+                    exit
+                then
+                focused @ draft-addr focused @ draft-len@ >string drop
+                mc-actor @ send mc-send
+                exit
+            then
             s" [sys] send not wired" feed-push
             exit
         then
@@ -498,6 +513,14 @@ behaviour ui
       net 0< net NET-COUNT >= or if exit then
       st net net-st!
       -1 dirty ! ;
+
+  on send-result ( net ok -- )
+      {: net ok :}
+      net NET-MC <> if exit then
+      ok 1 = if
+          0 NET-MC draft-len!
+          -1 dirty !
+      then ;
 
   on killed ( -- )
       show-cursor alt-off reset-attr tty-restore ;

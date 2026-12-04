@@ -246,9 +246,42 @@ behaviour meshcore-companion
       NET-MC ST-DOWN ui-actor send net-status
       s" [mc] serial closed" mc-feed ;
 
+  \ Public channel text. Frame dies with the handler. Do not close the port on a short write.
+  on mc-send ( text -- )
+      string
+      dup 133 > if drop 133 then
+      {: a n :}
+      <bytes> {: frame :}
+      [char] < frame b-push
+      n 7 + 255 and frame b-push
+      0 frame b-push
+      3 frame b-push
+      0 frame b-push
+      0 frame b-push
+      0 frame b-push
+      0 frame b-push
+      0 frame b-push
+      0 frame b-push
+      a n frame b-append
+      mc-id @ 0< if
+          ST-ERR mc-status
+          s" [mc] send failed" mc-feed
+          NET-MC 0 ui-actor send send-result
+          exit
+      then
+      mc-id @ frame b-data serial-write
+      10 n + = if
+          s" [mc] sent" mc-feed
+          NET-MC 1 ui-actor send send-result
+      else
+          ST-ERR mc-status
+          s" [mc] send failed" mc-feed
+          NET-MC 0 ui-actor send send-result
+      then ;
+
   on killed ( -- )
       mc-close ;
 end-behaviour
 
 : meshcore-start ( -- )
-    meshcore-companion mc-state s" meshcore" spawn drop ;
+    meshcore-companion mc-state s" meshcore" spawn mc-actor ! ;
