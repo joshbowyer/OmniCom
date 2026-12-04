@@ -14,6 +14,7 @@ state: mc-state
     176 field mc-rx
     96 field mc-line
     160 field mc-chat
+    cell field mc-pending
 end-state
 
 \ OMNICOM_MC_TRACE set: also print the line. Unset must not print.
@@ -139,13 +140,30 @@ end-state
     mc-msg
     mc-sync ;
 
-\ 5 self-info, 131 waiting, 10 no-more, 1 err, 7/16/8/17 text. Else ignore.
+\ 0 ok, 5 self-info, 131 waiting, 10 no-more, 1 err, 7/16/8/17 text. Else ignore.
+\ A type-0 ok answers a send only while one is outstanding. App-start gets one too.
 : mc-frame ( -- )
     mc-rx c@
+    dup 0 = if
+        drop
+        mc-pending @ 0= if exit then
+        0 mc-pending !
+        s" [mc] sent" mc-feed
+        NET-MC 1 ui-actor send send-result
+        exit
+    then
     dup 5 = if  drop mc-up exit  then
     dup 131 = if  drop mc-sync exit  then
     dup 10 = if  drop 0 mc-wait ! exit  then
-    dup 1 = if  drop mc-bad exit  then
+    dup 1 = if
+        drop
+        mc-pending @ if
+            0 mc-pending !
+            NET-MC 0 ui-actor send send-result
+        then
+        mc-bad
+        exit
+    then
     dup 7 = if  mc-got-msg exit  then
     dup 16 = if  mc-got-msg exit  then
     dup 8 = if  mc-got-msg exit  then
@@ -224,6 +242,7 @@ end-state
 behaviour meshcore-companion
   on spawned ( -- )
       -1 mc-conn !
+      0 mc-pending !
       mc-reset
       s" OMNICOM_MC_SERIAL" getenv if
           mc-try-open
@@ -270,8 +289,7 @@ behaviour meshcore-companion
           exit
       then
       frame b-data mc-conn @ net-write
-      s" [mc] sent" mc-feed
-      NET-MC 1 ui-actor send send-result ;
+      1 mc-pending ! ;
 
   on killed ( -- )
       mc-close ;

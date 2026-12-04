@@ -67,12 +67,14 @@ Both are proved against real radios - see below.
 
 ## The gaps, in the order worth doing them
 
-### 1. A send is not confirmed by the radio
+### 1. A hung radio leaves the draft
 
-`[mc] sent` means the frame was written to the port, not that the radio
-accepted it. The radio does answer (`writeOKFrame`, a `RESP_CODE_OK` frame),
-but the framer ignores type 0, and an error frame surfaces as `[mc] err N`
-with nothing tying it to the send that caused it.
+`[mc] sent` means a `PACKET_OK` (`writeOKFrame`, type 0) arrived while a send
+was outstanding. A `PACKET_OK` that is not answering a send, such as the one
+after app-start, does not clear the draft. An error while a send is
+outstanding keeps `[mc] err N` and keeps the draft. There is no timeout yet:
+a radio that never answers leaves the draft until an error frame, or until a
+later slice adds one.
 
 ### 2. Smaller things
 
