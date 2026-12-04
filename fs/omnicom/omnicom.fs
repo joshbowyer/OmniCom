@@ -1,7 +1,7 @@
 \ OmniCom UI — four streams, one focused transcript, compose bound to focus.
 \ Layout: header | 4 tiles | stream+dest | transcript | compose | footer.
 IN: omnicom
-USING: actors system frames net ;
+USING: actors system net ;
 
 message serial-received ( id addr len -- )
 message serial-closed ( id -- )
@@ -43,8 +43,6 @@ state: ui-state
     cell field feed-head        \ next write index
     cell field feed-scroll      \ lines up from bottom (0 = pinned to latest)
     cell field esc-state        \ 0 normal, 1 saw ESC, 2 saw ESC[, 5/6 page CSI
-    cell field prev-rows
-    cell field prev-cols
     cell field focused      \ current net 0..3
     NET-COUNT cells field unread
     NET-COUNT cells field draft-len
@@ -316,7 +314,6 @@ end-state
 
 : draw-screen ( -- )
     measure
-    rows @ prev-rows !  cols @ prev-cols !
     hide-cursor
     draw-header
     draw-tiles
@@ -327,15 +324,16 @@ end-state
     draw-footer
     0 dirty ! ;
 
-: maybe-resize ( -- )
-    terminal-size fit-size {: r c :}
-    r prev-rows @ = c prev-cols @ = and if exit then
-    r rows ! c cols !  -1 dirty ! ;
+\ Redraw as the message that changed the screen is handled. No tick.
+: paint ( -- )
+    ui-ready @ 0= if exit then
+    dirty @ 0= if exit then
+    draw-screen ;
 
 \ ---- seed / API ------------------------------------------------------------
 : ui-feed ( addr len -- )  feed-push ;
 
-: ui-net! ( status net -- )  net-st!  -1 dirty ! ;
+: ui-net! ( status net -- )  net-st!  -1 dirty !  paint ;
 
 : seed-nets ( -- )
     ST-STUB NET-MC  net-st!
@@ -472,8 +470,6 @@ behaviour ui
       0 ui-ready !
       0 help-on !
       0 esc-state !
-      0 prev-rows !
-      0 prev-cols !
       0 focused !
       NET-COUNT 0 do  0 i unread!  0 i draft-len!  i net-feed-clear  loop
       feed-clear
@@ -483,19 +479,12 @@ behaviour ui
       terminal? if
           terminal-open ui-conn !
           alt-on
-          self subscribe tick
           -1 ui-ready !
           draw-screen
       else
-          self subscribe tick
           s" omnicom: ui up (no tty / smoke)" type cr
           s" omnicom: feed lines=" type feed-count @ . cr
       then ;
-
-  on tick ( -- )
-      ui-ready @ 0= if exit then
-      maybe-resize
-      dirty @ if draw-screen then ;
 
   \ the terminal's bytes: each key as it comes
   on net-received ( conn -- )
@@ -503,11 +492,12 @@ behaviour ui
       dup net-input
       dup ui-count !
       ui-keys
-      ui-count @ swap net-consume ;
+      ui-count @ swap net-consume
+      paint ;
 
-  on terminal-resized ( conn -- )  drop -1 dirty ! ;
+  on terminal-resized ( conn -- )  drop -1 dirty ! paint ;
 
-  on feed-line ( addr len -- )  feed-push ;
+  on feed-line ( addr len -- )  feed-push paint ;
 
   on stream-line ( addr len net -- )
       {: a n net :}
@@ -521,13 +511,15 @@ behaviour ui
           s"  " type
           a n type
           cr
-      then ;
+      then
+      paint ;
 
   on net-status ( net status -- )
       {: net st :}
       net 0< net NET-COUNT >= or if exit then
       st net net-st!
-      -1 dirty ! ;
+      -1 dirty !
+      paint ;
 
   on send-result ( net ok -- )
       {: net ok :}
@@ -535,7 +527,8 @@ behaviour ui
       ok 1 = if
           0 NET-MC draft-len!
           -1 dirty !
-      then ;
+      then
+      paint ;
 
   on killed ( -- )
       ui-ready @ if  show-cursor alt-off reset-attr  then ;
