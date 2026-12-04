@@ -15,6 +15,7 @@ state: mc-state
     96 field mc-line
     160 field mc-chat
     cell field mc-pending
+    cell field mc-timer         \ the timer that gives up on a send nobody answers
 end-state
 
 \ OMNICOM_MC_TRACE set: also print the line. Unset must not print.
@@ -148,6 +149,7 @@ end-state
         drop
         mc-pending @ 0= if exit then
         0 mc-pending !
+        mc-timer @ cancel-timer  0 mc-timer !
         s" [mc] sent" mc-feed
         NET-MC 1 ui-actor send send-result
         exit
@@ -159,6 +161,7 @@ end-state
         drop
         mc-pending @ if
             0 mc-pending !
+            mc-timer @ cancel-timer  0 mc-timer !
             NET-MC 0 ui-actor send send-result
         then
         mc-bad
@@ -243,6 +246,7 @@ behaviour meshcore-companion
   on spawned ( -- )
       -1 mc-conn !
       0 mc-pending !
+      0 mc-timer !
       mc-reset
       s" OMNICOM_MC_SERIAL" getenv if
           mc-try-open
@@ -289,7 +293,20 @@ behaviour meshcore-companion
           exit
       then
       frame b-data mc-conn @ net-write
-      1 mc-pending ! ;
+      1 mc-pending !
+      10000 after mc-timer ! ;
+
+  \ The radio did not answer the send. The draft stays: the text is not lost,
+  \ but the operator is told the send did not happen.
+  on timer-fired ( timer -- )
+      dup mc-timer @ <> if  drop exit  then
+      drop
+      0 mc-timer !
+      mc-pending @ 0= if exit then
+      0 mc-pending !
+      ST-ERR mc-status
+      s" [mc] send timed out" mc-feed
+      NET-MC 0 ui-actor send send-result ;
 
   on killed ( -- )
       mc-close ;

@@ -341,6 +341,122 @@ def send_check() -> int:
     return 0
 
 
+def send_timeout_check() -> int:
+    """The radio takes the frame and never answers: the send must give up."""
+    radio_m, radio_s = pty.openpty()
+    try:
+        radio_name = os.ttyname(radio_s)
+    finally:
+        os.close(radio_s)
+    radio_s = -1
+    os.set_blocking(radio_m, False)
+
+    env = os.environ.copy()
+    env["OMNICOM_ROOT"] = ROOT
+    env["OMNICOM_MC_SERIAL"] = radio_name
+    env["OMNICOM_MC_TRACE"] = "1"
+    env.pop("OMNICOM_MT_SERIAL", None)
+    env.pop("OMNICOM_MT_TCP", None)
+    env.pop("OMNICOM_MT_TRACE", None)
+
+    # The terminal is the program's own now, and on Linux that is /dev/tty: the
+    # controlling terminal. A pty given as stdin is not one, so the child is
+    # forked with the pty as its controlling terminal (pty.fork does that).
+    pid, ui_m = pty.fork()
+    if pid == 0:
+        os.chdir(ROOT)
+        try:
+            os.execve(BIN, [BIN], env)
+        finally:
+            os._exit(127)
+    os.set_blocking(ui_m, False)
+
+    class Proc:
+        """Just enough of Popen for this check: the pid and its status."""
+
+        def poll(self):
+            try:
+                done, _ = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                return 0
+            return done if done else None
+
+        def send_signal(self, sig):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+        def wait(self, timeout=None):
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+
+    proc = Proc()
+
+    serial = bytearray()
+    out = bytearray()
+    draft = b"never-answered"
+    want = b"\x3c" + (7 + len(draft)).to_bytes(2, "little") + b"\x03" + b"\x00" * 6 + draft
+    armed = False
+    # the send gives up after ten seconds: the check waits it out
+    deadline = time.monotonic() + TIMEOUT + 12
+    fail = None
+    ok = False
+
+    def read_fd(fd: int, buf: bytearray) -> None:
+        try:
+            chunk = os.read(fd, 4096)
+        except BlockingIOError:
+            return
+        except OSError as exc:
+            if exc.errno != 5:
+                raise
+            return
+        if chunk:
+            buf.extend(chunk)
+
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                fail = f"omnicom exited {proc.returncode}"
+                break
+            readable, _, _ = select.select([radio_m, ui_m], [], [], 0.05)
+            if radio_m in readable:
+                read_fd(radio_m, serial)
+            if ui_m in readable:
+                read_fd(ui_m, out)
+            text = out.decode("utf-8", "replace")
+            if "[mc] send timed out" in text:
+                ok = True
+                break
+            if "[mc] sent" in text:
+                fail = "the send was reported as sent without an answer"
+                break
+            if not armed and APP_START in serial and b"OmniCom" in out:
+                write_all(ui_m, draft + b"\r")
+                armed = True
+    except Exception as exc:  # noqa: BLE001 - the check reports it
+        fail = f"{type(exc).__name__}: {exc}"
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGKILL)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        os.close(radio_m)
+        os.close(ui_m)
+
+    if not ok:
+        print(f"FAIL: send timeout: {fail or 'no timeout'}", file=sys.stderr)
+        print("--- ui ---", file=sys.stderr)
+        print(out.decode("utf-8", "replace"), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     if not os.path.isfile(BIN):
         print(f"FAIL: missing {BIN}", file=sys.stderr)
@@ -348,6 +464,8 @@ def main() -> int:
     if receive_check() != 0:
         return 1
     if send_check() != 0:
+        return 1
+    if send_timeout_check() != 0:
         return 1
     print("mc-pty-check ok")
     return 0

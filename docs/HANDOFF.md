@@ -65,21 +65,17 @@ Two things to know before touching the tests or the UI:
 - **Meshtastic can send.** The focused draft goes out as a channel text.
 - **A MeshCore send is counted as sent only after the radio says so**
   (`PACKET_OK`), so `[mc] sent` means the radio took it.
+- **A MeshCore send that nobody answers now gives up.** The actor arms a
+  timer with the send; if the radio has not answered in ten seconds the send
+  is reported as timed out, and the draft stays - the text is not lost, but
+  the operator is told the send did not happen.
 
-All are proved against real radios - see below.
+The Meshtastic and MeshCore ones are proved against real radios; the timeout
+against a pty radio that takes the frame and never answers.
 
 ## The gaps, in the order worth doing them
 
-### 1. A hung radio leaves the draft
-
-`[mc] sent` means a `PACKET_OK` (`writeOKFrame`, type 0) arrived while a send
-was outstanding. A `PACKET_OK` that is not answering a send, such as the one
-after app-start, does not clear the draft. An error while a send is
-outstanding keeps `[mc] err N` and keeps the draft. There is no timeout yet:
-a radio that never answers leaves the draft until an error frame, or until a
-later slice adds one.
-
-### 2. Smaller things
+### 1. Smaller things
 
 - The timestamp in a channel text is 0. The reference client sends the host's
   clock. It is accepted on the public channel, and the firmware overrides the
