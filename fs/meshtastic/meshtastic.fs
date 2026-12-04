@@ -44,6 +44,18 @@ state: mt-state
     512 field mt-rx
     96 field mt-line
     128 field mt-host
+    cell field mt-pp
+    cell field mt-pe
+    cell field mt-ptag
+    cell field mt-plen
+    cell field mt-dp
+    cell field mt-de
+    cell field mt-dtag
+    cell field mt-dlen
+    cell field mt-pnum
+    cell field mt-pay
+    cell field mt-payn
+    160 field mt-chat
 end-state
 
 \ ---- the feed and the status ------------------------------------------------
@@ -302,12 +314,117 @@ end-state
         then
     then ;
 
-\ a length-delimited field of the frame: my_info is walked, the rest is skipped
+\ text only: portnum 1, payload copied into mt-chat before send
+: mt-chat-send ( -- )
+    mt-pnum @ 1 <> if exit then
+    mt-payn @ 0= if exit then
+    mt-payn @ 160 > if 160 mt-payn ! then
+    mt-pay @ mt-chat mt-payn @ move
+    mt-chat mt-payn @ NET-MT ui-actor send stream-line ;
+
+: mt-data-var ( -- )
+    mt-dp @ mt-de @ mt-varint
+    0= if  2drop mt-bad-frame exit  then
+    swap mt-dp !
+    mt-dtag @ 3 rshift 1 = if
+        mt-pnum !
+    else
+        drop
+    then ;
+
+: mt-data-f32 ( -- )
+    mt-dp @ 4 + mt-de @ > if  mt-bad-frame exit  then
+    mt-dp @ 4 + mt-dp ! ;
+
+: mt-data-f64 ( -- )
+    mt-dp @ 8 + mt-de @ > if  mt-bad-frame exit  then
+    mt-dp @ 8 + mt-dp ! ;
+
+: mt-data-bytes ( -- )
+    mt-dp @ mt-de @ mt-varint
+    0= if  2drop mt-bad-frame exit  then
+    mt-dlen ! mt-dp !
+    mt-dp @ mt-dlen @ + mt-de @ > if  mt-bad-frame exit  then
+    mt-dtag @ 3 rshift 2 = if
+        mt-dp @ mt-pay !
+        mt-dlen @ mt-payn !
+    then
+    mt-dp @ mt-dlen @ + mt-dp ! ;
+
+: mt-walk-data ( addr len -- )
+    0 mt-pnum !
+    0 mt-payn !
+    swap mt-dp !
+    dup mt-dlen !
+    drop
+    mt-dp @ mt-dlen @ + mt-de !
+    begin
+        mt-bad @ if  exit  then
+        mt-dp @ mt-de @ >= if  mt-chat-send exit  then
+        mt-dp @ mt-de @ mt-varint
+        0= if  2drop mt-bad-frame exit  then
+        mt-dtag ! mt-dp !
+        mt-dtag @ 7 and
+        dup 0 = if  drop mt-data-var  else
+        dup 2 = if  drop mt-data-bytes  else
+        dup 1 = if  drop mt-data-f64  else
+        dup 5 = if  drop mt-data-f32  else
+        drop mt-bad-frame
+        then then then then
+    again ;
+
+: mt-pkt-var ( -- )
+    mt-pp @ mt-pe @ mt-varint
+    0= if  2drop mt-bad-frame exit  then
+    drop mt-pp ! ;
+
+: mt-pkt-f32 ( -- )
+    mt-pp @ 4 + mt-pe @ > if  mt-bad-frame exit  then
+    mt-pp @ 4 + mt-pp ! ;
+
+: mt-pkt-f64 ( -- )
+    mt-pp @ 8 + mt-pe @ > if  mt-bad-frame exit  then
+    mt-pp @ 8 + mt-pp ! ;
+
+: mt-pkt-bytes ( -- )
+    mt-pp @ mt-pe @ mt-varint
+    0= if  2drop mt-bad-frame exit  then
+    mt-plen ! mt-pp !
+    mt-pp @ mt-plen @ + mt-pe @ > if  mt-bad-frame exit  then
+    mt-ptag @ 3 rshift 4 = if
+        mt-pp @ mt-plen @ mt-walk-data
+    then
+    mt-pp @ mt-plen @ + mt-pp ! ;
+
+: mt-walk-packet ( addr len -- )
+    swap mt-pp !
+    dup mt-plen !
+    drop
+    mt-pp @ mt-plen @ + mt-pe !
+    begin
+        mt-bad @ if  exit  then
+        mt-pp @ mt-pe @ >= if  exit  then
+        mt-pp @ mt-pe @ mt-varint
+        0= if  2drop mt-bad-frame exit  then
+        mt-ptag ! mt-pp !
+        mt-ptag @ 7 and
+        dup 0 = if  drop mt-pkt-var  else
+        dup 2 = if  drop mt-pkt-bytes  else
+        dup 1 = if  drop mt-pkt-f64  else
+        dup 5 = if  drop mt-pkt-f32  else
+        drop mt-bad-frame
+        then then then then
+    again ;
+
+\ a length-delimited field: packet text and my_info are walked, the rest skipped
 : mt-w2 ( -- )
     mt-p @ mt-e @ mt-varint
     0= if  2drop mt-bad-frame exit  then
     mt-len ! mt-p !
     mt-p @ mt-len @ + mt-e @ > if  mt-bad-frame exit  then
+    mt-tag @ 3 rshift 2 = if
+        mt-p @ mt-len @ mt-walk-packet
+    then
     mt-tag @ 3 rshift 3 = if
         mt-p @ mt-len @ mt-walk-info
     then

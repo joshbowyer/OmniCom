@@ -12,6 +12,7 @@ state: mc-state
     cell field mc-wait
     176 field mc-rx
     96 field mc-line
+    160 field mc-chat
 end-state
 
 \ OMNICOM_MC_TRACE set: also print the line. Unset must not print.
@@ -104,7 +105,18 @@ end-state
     mc-rx c@ 17 = if  11 exit  then
     0 ;
 
+: mc-chat-send ( -- )
+    mc-text-off
+    dup mc-need @ < 0= if drop exit then
+    mc-need @ over -
+    dup 160 > if drop 160 then
+    dup 0= if 2drop exit then
+    {: off n :}
+    mc-rx off + mc-chat n move
+    mc-chat n NET-MC ui-actor send stream-line ;
+
 : mc-msg ( -- )
+    mc-chat-send
     $clear
     s" [mc] msg " $+
     mc-text-off

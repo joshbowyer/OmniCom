@@ -167,6 +167,7 @@ def main() -> int:
             elif (
                 phase == "msg"
                 and "[mc] msg hello-pty" in text
+                and "omnicom: stream MC hello-pty" in text
                 and count_sub(serial, SYNC) >= 2
             ):
                 write_all(master, frame(b"\x0a"))

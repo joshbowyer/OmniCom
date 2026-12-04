@@ -30,6 +30,10 @@ HANDSHAKE = WAKE + WANT_CONFIG
 FRAME_NODE = bytes.fromhex("94c300041a020801")
 # FromRadio: field 7 (config_complete_id) = 1
 FRAME_CONFIG = bytes.fromhex("94c300023801")
+# FromRadio packet: MeshPacket decoded Data, portnum 1, payload hello-mt
+FRAME_TEXT = bytes.fromhex(
+    "94c3001a12180d0100000015ffffffff220c0801120868656c6c6f2d6d74"
+)
 
 NOISE = b"log\n"  # a device's log text: not an error, the framer skips it
 
@@ -149,12 +153,17 @@ def check_serial():
                 read_out(proc, out)
             text = out.decode("utf-8", "replace")
             if not sent and WANT_CONFIG in serial:
-                write_all(master, NOISE + FRAME_NODE + FRAME_CONFIG)
+                write_all(master, NOISE + FRAME_NODE + FRAME_CONFIG + FRAME_TEXT)
                 sent = True
             if any(bad in text for bad in BAD):
                 fail = "error line on the feed"
                 break
-            if sent and "[mt] node 1" in text and "[mt] config complete" in text:
+            if (
+                sent
+                and "[mt] node 1" in text
+                and "[mt] config complete" in text
+                and "omnicom: stream MT hello-mt" in text
+            ):
                 break
         else:
             fail = "timeout"
@@ -165,7 +174,11 @@ def check_serial():
         os.close(master)
 
     text = out.decode("utf-8", "replace")
-    fail = verdict(fail, text, ("[mt] serial open", "[mt] node 1", "[mt] config complete"))
+    fail = verdict(
+        fail,
+        text,
+        ("[mt] serial open", "[mt] node 1", "[mt] config complete", "omnicom: stream MT hello-mt"),
+    )
     return fail, text, serial.hex()
 
 
@@ -206,13 +219,18 @@ def check_tcp():
             text = out.decode("utf-8", "replace")
             if not sent and WANT_CONFIG in wire:
                 conn.setblocking(True)
-                conn.sendall(NOISE + FRAME_NODE + FRAME_CONFIG)
+                conn.sendall(NOISE + FRAME_NODE + FRAME_CONFIG + FRAME_TEXT)
                 conn.setblocking(False)
                 sent = True
             if any(bad in text for bad in BAD):
                 fail = "error line on the feed"
                 break
-            if sent and "[mt] node 1" in text and "[mt] config complete" in text:
+            if (
+                sent
+                and "[mt] node 1" in text
+                and "[mt] config complete" in text
+                and "omnicom: stream MT hello-mt" in text
+            ):
                 break
         else:
             fail = "timeout"
@@ -225,7 +243,11 @@ def check_tcp():
         srv.close()
 
     text = out.decode("utf-8", "replace")
-    fail = verdict(fail, text, ("[mt] tcp open", "[mt] node 1", "[mt] config complete"))
+    fail = verdict(
+        fail,
+        text,
+        ("[mt] tcp open", "[mt] node 1", "[mt] config complete", "omnicom: stream MT hello-mt"),
+    )
     return fail, text, wire.hex()
 
 

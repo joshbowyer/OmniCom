@@ -1,5 +1,5 @@
-\ OmniCom UI — feed-first operator shell (Phase 0 empty but real).
-\ Layout: header | network tiles | feed | footer. Host owns termios; we paint ANSI.
+\ OmniCom UI — four streams, one focused transcript, compose bound to focus.
+\ Layout: header | 4 tiles | stream+dest | transcript | compose | footer.
 IN: omnicom
 USING: actors system omnicom.host frames ;
 
@@ -8,6 +8,7 @@ message serial-received ( id addr len -- )
 message serial-closed ( id -- )
 message feed-line ( addr len -- )
 message net-status ( net status -- )
+message stream-line ( addr len net -- )  \ chat ingress; status uses feed-line
 
 \ ---- layout / state -------------------------------------------------------
 \ network slot ids (match net-status first arg)
@@ -16,8 +17,7 @@ message net-status ( net status -- )
 2 constant NET-RNS
 3 constant NET-JS8
 4 constant NET-COUNT
-
-\ status codes
+32 constant NET-FEED-MAX   \ per-stream transcript cap (bounded)
 0 constant ST-OFF         \ not in build yet
 1 constant ST-STUB        \ actor up, no device
 2 constant ST-DOWN        \ configured, link down
@@ -39,12 +39,21 @@ state: ui-state
     cell field feed-count       \ how many lines stored (cap FEED-MAX)
     cell field feed-head        \ next write index
     cell field feed-scroll      \ lines up from bottom (0 = pinned to latest)
-    cell field esc-state        \ 0 normal, 1 saw ESC, 2 saw ESC[
+    cell field esc-state        \ 0 normal, 1 saw ESC, 2 saw ESC[, 5/6 page CSI
     cell field prev-rows
     cell field prev-cols
+    cell field focused      \ current net 0..3
+    NET-COUNT cells field unread
+    NET-COUNT cells field draft-len
+    NET-COUNT cells field net-feed-count
+    NET-COUNT cells field net-feed-head
+    NET-COUNT cells field net-feed-scroll
     NET-COUNT cells field net-st
     FEED-MAX cells field feed-len
     FEED-MAX LINE-MAX * field feed-buf
+    NET-COUNT LINE-MAX * field draft-buf
+    NET-COUNT NET-FEED-MAX * cells field net-feed-len
+    NET-COUNT NET-FEED-MAX * LINE-MAX * field net-feed-buf
     1 field hch
 end-state
 
@@ -149,59 +158,92 @@ end-state
     dup ST-ERR  = if  drop red  exit  then
     drop dim ;
 
-\ ---- geometry -------------------------------------------------------------
-\ row 1: header
-\ row 2: blank
-\ row 3: tiles
-\ row 4: separator
-\ row 5..rows-2: feed
-\ row rows-1: blank sep
-\ row rows: footer
+\ ---- per-net feed ring (bounded, separate from status feed) -------------
+: net-feed-slot ( net i -- addr )
+    {: n i :}  i LINE-MAX *  n NET-FEED-MAX * LINE-MAX * +  net-feed-buf + ;
+: net-feed-len@ ( net i -- n )  {: n i :}  i cells  n NET-FEED-MAX * cells + net-feed-len + @ ;
+: net-feed-len! ( n net i -- )  {: n0 net i :}  i cells  net NET-FEED-MAX * cells + net-feed-len + n0 swap ! ;
+: net-feed-count@ ( net -- n )  cells net-feed-count + @ ;
+: net-feed-count! ( n net -- )  cells net-feed-count + ! ;
+: net-feed-head@ ( net -- n )  cells net-feed-head + @ ;
+: net-feed-head! ( n net -- )  cells net-feed-head + ! ;
+: net-feed-scroll@ ( net -- n )  cells net-feed-scroll + @ ;
+: net-feed-scroll! ( n net -- )  cells net-feed-scroll + ! ;
+: unread@ ( net -- n )  cells unread + @ ;
+: unread! ( n net -- )  cells unread + ! ;
+: draft-len@ ( net -- n )  cells draft-len + @ ;
+: draft-len! ( n net -- )  cells draft-len + ! ;
+: draft-addr ( net -- addr )  LINE-MAX * draft-buf + ;
 
-: feed-top ( -- r )  5 ;
-: feed-bot ( -- r )  rows @ 2 - ;
+: net-feed-clear ( net -- )
+    {: n :}  0 n net-feed-count!  0 n net-feed-head!  0 n net-feed-scroll! ;
+
+: net-feed-push ( addr len net -- )
+    {: a n0 net :}
+    n0 0 max LINE-MAX min {: m :}
+    net net-feed-head@ {: i :}
+    a  net i net-feed-slot  m  move
+    m net i net-feed-len!
+    i 1+ NET-FEED-MAX mod net net-feed-head!
+    net net-feed-count@ NET-FEED-MAX < if
+        net net-feed-count@ 1+ net net-feed-count!
+    then
+    net net-feed-scroll@ 0= if  0 net net-feed-scroll!  then
+    -1 dirty ! ;
+
+: net-feed-idx ( net logical -- ring )
+    {: net i :}
+    net net-feed-count@ NET-FEED-MAX < if
+        i
+    else
+        i net net-feed-head@ + NET-FEED-MAX mod
+    then ;
+
+: net-feed-line-at ( net logical -- addr len )
+    {: net i :}
+    net i net-feed-idx {: r :}
+    net r net-feed-slot  net r net-feed-len@ ;
+
+\ ---- geometry / per-net transcript rows -----------------------------------
+: feed-top ( -- r )  7 ;
+: feed-bot ( -- r )  rows @ 3 - ;
 : feed-rows ( -- n )  feed-bot feed-top - 1+  1 max ;
 : footer-row ( -- r )  rows @ ;
+: compose-row ( -- r )  rows @ 2 - ;
+: status-row ( -- r )  6 ;
 
-\ tty-size leaves ( rows cols ). Clamp once; both measure and maybe-resize use this.
-: fit-size ( r c -- r' c' )
-    40 max swap
-    8 max swap ;
+: fit-size ( r c -- r' c' )  40 max swap  8 max swap ;
 
-: measure ( -- )
-    tty-size fit-size
-    cols ! rows ! ;
+: measure ( -- )  tty-size fit-size  cols ! rows ! ;
 
 \ ---- drawing --------------------------------------------------------------
 : draw-header ( -- )
     1 1 goto rev-vid bold
-    $clear
-    s" OmniCom  0.0.1  operator shell" $+
-    $@ cols @ 1- put-field
-    reset-attr
-    el ;
+    $clear  s" OmniCom  0.0.1" $+  $@ cols @ 1- put-field
+    reset-attr el ;
 
-\ one tile is exactly w columns. Names only when the tile is wide enough.
 : tile-w ( -- w )  cols @ NET-COUNT /  1 max ;
 
 : tile-text ( net w -- addr len )
     {: net w :}
-    $clear
-    net net-tag $+
-    s"  " $+
-    net net-st@ st-name $+
-    w 14 > if
-        s"  " $+
-        net net-name $+
-    then
-    $@ ;
+    $clear  net net-tag $+  s"  " $+  net net-st@ st-name $+
+    w 14 > if  s"  " $+  net net-name $+  then  $@ ;
 
 : draw-tile ( net col w -- )
     {: net col w :}
     3 col goto
     net net-st@ st-color
+    net focused @ = if  rev-vid  then
     net w tile-text w put-field
-    reset-attr ;
+    reset-attr
+    net focused @ <>  w 4 >=  and if
+        net unread@ {: u :}
+        u 0> if
+            3  col w + 2 -  goto yellow
+            u 99 min n>str 2 put-field
+            reset-attr
+        then
+    then ;
 
 : draw-tiles ( -- )
     tile-w {: twid :}
@@ -209,52 +251,65 @@ end-state
         i  i twid * 1+  twid draw-tile
     loop
     3  NET-COUNT twid * 1+  goto el
-    4 1 goto dim
-    cols @ 1- 0 max 0 ?do  s" -" tw  loop
+    4 1 goto dim  cols @ 1- 0 max 0 ?do s" -" tw loop  reset-attr el ;
+
+: dest-name ( net -- addr len )
+    dup NET-MC  = if  drop s" no contact" exit then
+    dup NET-MT  = if  drop s" primary channel" exit then
+    dup NET-RNS = if  drop s" not connected" exit then
+    dup NET-JS8 = if  drop s" not connected" exit then
+    drop s" ?" ;
+
+: draw-dest-line ( -- )
+    5 1 goto dim
+    $clear
+    focused @ net-name $+
+    s"  -> " $+
+    focused @ dest-name $+
+    $@ cols @ 1- put-field
     reset-attr el ;
 
-\ visible window into feed
-: draw-feed ( -- )
-    feed-rows {: fr :}
-    feed-count @ {: fc :}
+: draw-status-strip ( -- )
+    status-row 1 goto cyan
+    feed-count @ 0> if
+        feed-count @ 1- feed-line-at  cols @ 1- put-field
+    else
+        el
+    then
+    reset-attr ;
+
+: draw-transcript ( -- )
+    feed-rows {: fr :}  focused @ {: fnet :}
+    fnet net-feed-count@ {: fc :}
     fc fr min {: shown :}
-    \ bottom-aligned: last `shown` lines, shifted by scroll
-    fc feed-scroll @ - 0 max  {: end :}   \ exclusive end logical index
-    end shown - 0 max  {: start :}
+    fc fnet net-feed-scroll@ - 0 max {: end :}
+    end shown - 0 max {: start :}
     fr 0 ?do
-        feed-top i +  1 goto
-        start i +  {: li :}
-        li end <  li fc < and if
-            li feed-line-at
-            \ color tag prefix [xx]
-            over c@ [char] [ = if  cyan  then
-            cols @ 1- put-field
-            reset-attr
-        else
-            el
-        then
+        feed-top i + 1 goto
+        start i + {: li :}
+        li end < li fc < and if
+            fnet li net-feed-line-at cols @ 1- put-field
+        else el then
     loop ;
 
-: footer-text ( -- addr len )
+: draw-compose ( -- )
+    compose-row 1 goto
     $clear
-    help-on @ if
-        s"  j/k scroll  g/G top/bot  r redraw  h help  q quit" $+
-    else
-        s"  feed " $+
-        feed-count @ n>str $+
-        s"  lines" $+
-        feed-scroll @ 0> if
-            s"  +" $+  feed-scroll @ n>str $+
-        then
-        s"   |  q quit  h help  j/k scroll  r redraw" $+
-    then
-    $@ ;
+    focused @ net-tag $+
+    s" > " $+
+    focused @ draft-addr  focused @ draft-len@  $+
+    $@ cols @ 1- put-field
+    reset-attr el ;
 
 : draw-footer ( -- )
     footer-row 1 goto rev-vid
-    footer-text cols @ 1- put-field
-    reset-attr
-    el ;
+    $clear
+    help-on @ if
+        s" 1-4  up/dn/pg  g top  G end  q quit" $+
+    else
+        s" q quit  h help  1-4 focus" $+
+    then
+    $@ cols @ 1- put-field  reset-attr el ;
 
 : draw-screen ( -- )
     measure
@@ -262,27 +317,22 @@ end-state
     hide-cursor
     draw-header
     draw-tiles
-    draw-feed
+    draw-dest-line
+    draw-status-strip
+    draw-transcript
+    draw-compose
     draw-footer
     0 dirty ! ;
 
 : maybe-resize ( -- )
     tty-size fit-size {: r c :}
-    r prev-rows @ =  c prev-cols @ = and if  exit  then
-    r rows !  c cols !
-    -1 dirty ! ;
+    r prev-rows @ = c prev-cols @ = and if exit then
+    r rows ! c cols !  -1 dirty ! ;
 
-\ ---- seed / public API for other actors -----------------------------------
+\ ---- seed / API ------------------------------------------------------------
 : ui-feed ( addr len -- )  feed-push ;
 
 : ui-net! ( status net -- )  net-st!  -1 dirty ! ;
-
-: seed-feed ( -- )
-    feed-clear
-    s" [sys] OmniCom phase 0 - empty operator shell" feed-push
-    s" [sys] networks: MC=stub  MT=off  RNS=off  JS8=off" feed-push
-    s" [sys] no radios attached; serial/tty host ready" feed-push
-    s" [sys] keys: j/k scroll, g/G top/bottom, h help, r redraw, q quit" feed-push ;
 
 : seed-nets ( -- )
     ST-STUB NET-MC  net-st!
@@ -290,51 +340,108 @@ end-state
     ST-OFF  NET-RNS net-st!
     ST-OFF  NET-JS8 net-st! ;
 
+: seed-feed ( -- )
+    feed-clear
+    s" [sys] MeshCore and Meshtastic can connect; Reticulum and JS8 are off" feed-push ;
+
 \ ---- input ----------------------------------------------------------------
-: quit-ui ( -- )
-    show-cursor alt-off reset-attr tty-restore bye ;
+: quit-ui ( -- )  show-cursor alt-off reset-attr tty-restore bye ;
 
-: scroll-up ( -- )
-    feed-count @ feed-rows - 0 max {: maxsc :}
-    feed-scroll @ 1+ maxsc min feed-scroll !
+: focused-scroll-up ( -- )
+    focused @ {: f :}
+    f net-feed-count@ feed-rows - 0 max {: maxsc :}
+    f net-feed-scroll@ 1+ maxsc min f net-feed-scroll!
     -1 dirty ! ;
 
-: scroll-down ( -- )
-    feed-scroll @ 1- 0 max feed-scroll !
+: focused-scroll-down ( -- )
+    focused @ net-feed-scroll@ 1- 0 max focused @ net-feed-scroll!
     -1 dirty ! ;
 
-: scroll-top ( -- )
-    feed-count @ feed-rows - 0 max feed-scroll !
+: focused-scroll-top ( -- )
+    focused @ net-feed-count@ feed-rows - 0 max focused @ net-feed-scroll!
     -1 dirty ! ;
 
-: scroll-bot ( -- )
-    0 feed-scroll !  -1 dirty ! ;
+: focused-scroll-bot ( -- )
+    0 focused @ net-feed-scroll!  -1 dirty ! ;
+
+: focused-page-up ( -- )
+    focused @ {: f :}
+    f net-feed-count@ feed-rows - 0 max {: maxsc :}
+    f net-feed-scroll@ feed-rows + maxsc min f net-feed-scroll!
+    -1 dirty ! ;
+
+: focused-page-down ( -- )
+    focused @ {: f :}
+    f net-feed-scroll@ feed-rows - 0 max f net-feed-scroll!
+    -1 dirty ! ;
+
+: switch-focus ( newnet -- )
+    0 max NET-COUNT 1- min {: n :}
+    n focused !
+    0 n unread!
+    -1 dirty ! ;
+
+: handle-compose-char ( b -- )
+    {: b :}
+    focused @ {: f :}
+    b 8 = b 127 = or if
+        f draft-len@ 0> if
+            f draft-len@ 1- f draft-len!
+        then
+        -1 dirty !
+        exit
+    then
+    b 32 127 within if
+        f draft-len@ LINE-MAX 1- < if
+            b  f draft-addr f draft-len@ +  c!
+            f draft-len@ 1+ f draft-len!
+        then
+        -1 dirty !
+    then ;
 
 : handle-key ( byte -- )
     {: b :}
     esc-state @ 0= if
-        b 27 = if  1 esc-state !  exit  then
-        b [char] q =  b [char] Q = or if  quit-ui  exit  then
-        b [char] r =  b 12 = or if  -1 dirty !  exit  then   \ r or ^L
-        b [char] h =  b [char] ? = or if  help-on @ 0= help-on !  -1 dirty !  exit  then
-        b [char] j = if  scroll-down  exit  then
-        b [char] k = if  scroll-up  exit  then
-        b [char] g = if  scroll-top  exit  then
-        b [char] G = if  scroll-bot  exit  then
-        b 3 = if  quit-ui  exit  then   \ ^C
+        b 27 = if 1 esc-state ! exit then
+        b [char] q = b [char] Q = or if quit-ui exit then
+        b [char] r = b 12 = or if -1 dirty ! exit then
+        b [char] h = b [char] ? = or if help-on @ 0= help-on ! -1 dirty ! exit then
+        b [char] g = if focused-scroll-top exit then
+        b [char] G = if focused-scroll-bot exit then
+        b [char] 1 = if 0 switch-focus exit then
+        b [char] 2 = if 1 switch-focus exit then
+        b [char] 3 = if 2 switch-focus exit then
+        b [char] 4 = if 3 switch-focus exit then
+        b 3 = if quit-ui exit then
+        b 10 = b 13 = or if
+            s" [sys] send not wired" feed-push
+            exit
+        then
+        b 8 = b 127 = or  b 32 127 within  or if
+            b handle-compose-char exit
+        then
         exit
     then
     esc-state @ 1 = if
-        b [char] [ = if  2 esc-state !  else  0 esc-state !  then
+        b [char] [ = if 2 esc-state ! else 0 esc-state ! then
         exit
     then
-    \ esc-state = 2 : CSI final (arrows)
-    0 esc-state !
-    b [char] A = if  scroll-up  exit  then     \ up
-    b [char] B = if  scroll-down  exit  then   \ down
-    b [char] H = if  scroll-top  exit  then    \ home
-    b [char] F = if  scroll-bot  exit  then    \ end
-    ;
+    esc-state @ 2 = if
+        b [char] 5 = if 5 esc-state ! exit then
+        b [char] 6 = if 6 esc-state ! exit then
+        0 esc-state !
+        b [char] A = if focused-scroll-up exit then
+        b [char] B = if focused-scroll-down exit then
+        b [char] H = if focused-scroll-top exit then
+        b [char] F = if focused-scroll-bot exit then
+        b [char] C = if focused @ 1+ switch-focus exit then
+        b [char] D = if focused @ 1- switch-focus exit then
+        exit
+    then
+    b [char] ~ = if
+        esc-state @ 5 = if focused-page-up else focused-page-down then
+    then
+    0 esc-state ! ;
 
 \ ---- ui actor -------------------------------------------------------------
 behaviour ui
@@ -344,6 +451,9 @@ behaviour ui
       0 esc-state !
       0 prev-rows !
       0 prev-cols !
+      0 focused !
+      NET-COUNT 0 do  0 i unread!  0 i draft-len!  i net-feed-clear  loop
+      feed-clear
       seed-nets
       seed-feed
       -1 dirty !
@@ -361,19 +471,31 @@ behaviour ui
       then ;
 
   on tick ( -- )
-      ui-ready @ 0= if  exit  then
+      ui-ready @ 0= if exit then
       maybe-resize
-      dirty @ if  draw-screen  then ;
+      dirty @ if draw-screen then ;
 
-  on tty-key ( byte -- )
-      handle-key ;
+  on tty-key ( byte -- )  handle-key ;
 
-  on feed-line ( addr len -- )
-      feed-push ;
+  on feed-line ( addr len -- )  feed-push ;
+
+  on stream-line ( addr len net -- )
+      {: a n net :}
+      net 0< net NET-COUNT >= or if exit then
+      a n net net-feed-push
+      net focused @ <> if  net unread@ 1+ net unread!  then
+      -1 dirty !
+      tty-isatty 0= if
+          s" omnicom: stream " type
+          net net-tag type
+          s"  " type
+          a n type
+          cr
+      then ;
 
   on net-status ( net status -- )
       {: net st :}
-      net 0< net NET-COUNT >= or if  exit  then
+      net 0< net NET-COUNT >= or if exit then
       st net net-st!
       -1 dirty ! ;
 
@@ -386,9 +508,6 @@ shared-variable ui-id
 
 : omnicom-start ( -- )
     ui ui-state s" ui" spawn ui-id !
-    ui-id @ 0< if
-        s" omnicom: failed to spawn ui" type cr
-    then ;
+    ui-id @ 0< if s" omnicom: failed to spawn ui" type cr then ;
 
-\ other actors: s" text"  ui-id @ send feed-line
 : ui-actor ( -- id )  ui-id @ ;
