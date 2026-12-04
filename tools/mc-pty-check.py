@@ -243,7 +243,11 @@ def send_check() -> int:
 
     serial = bytearray()
     out = bytearray()
-    want = bytes.fromhex("3c090003000000000000796f")
+    # The text carries the characters that are also commands (q, h, g, r, ?, a
+    # digit): the commands are on control keys now, so every one of them must
+    # reach the wire. It used to type "yo", which hid that.
+    draft = b"qhgG1234? quick brown fox"
+    want = b"\x3c" + (7 + len(draft)).to_bytes(2, "little") + b"\x03" + b"\x00" * 6 + draft
     armed = False
     deadline = time.monotonic() + TIMEOUT
     fail = None
@@ -287,7 +291,7 @@ def send_check() -> int:
                 break
             if not armed:
                 if APP_START in serial and b"OmniCom" in out:
-                    write_all(ui_m, b"yo\r")
+                    write_all(ui_m, draft + b"\r")
                     armed = True
                 continue
             if want in serial and b"[mc] sent" in out:

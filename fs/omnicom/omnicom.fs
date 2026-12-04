@@ -307,9 +307,9 @@ end-state
     footer-row 1 goto rev-vid
     $clear
     help-on @ if
-        s" 1-4  up/dn/pg  g top  G end  q quit" $+
+        s"  C-1..4 focus  arrows scroll  PgUp/PgDn page  Home/End  C-l redraw  C-q quit" $+
     else
-        s" q quit  h help  1-4 focus" $+
+        s"  C-q quit  C-g help  C-1..4 focus" $+
     then
     $@ cols @ 1- put-field  reset-attr el ;
 
@@ -404,20 +404,23 @@ end-state
 shared-variable mc-actor
 -1 mc-actor !
 
+\ The commands are on control keys, so every printable character can be typed:
+\ a letter that is also a command (q, h, g, r, ?, a digit) went into the
+\ command, not the draft. Ctrl-Q quits, Ctrl-R redraws, Ctrl-G is the help,
+\ Ctrl-1..4 pick the stream; the arrows, Home/End and PgUp/PgDn scroll.
 : handle-key ( byte -- )
     {: b :}
     esc-state @ 0= if
         b 27 = if 1 esc-state ! exit then
-        b [char] q = b [char] Q = or if quit-ui exit then
-        b [char] r = b 12 = or if -1 dirty ! exit then
-        b [char] h = b [char] ? = or if help-on @ 0= help-on ! -1 dirty ! exit then
-        b [char] g = if focused-scroll-top exit then
-        b [char] G = if focused-scroll-bot exit then
-        b [char] 1 = if 0 switch-focus exit then
-        b [char] 2 = if 1 switch-focus exit then
-        b [char] 3 = if 2 switch-focus exit then
-        b [char] 4 = if 3 switch-focus exit then
-        b 3 = if quit-ui exit then
+        b 17 = if quit-ui exit then                        \ Ctrl-Q
+        b 18 = if -1 dirty ! exit then                     \ Ctrl-R
+        b 7 = if help-on @ 0= help-on ! -1 dirty ! exit then \ Ctrl-G
+        b 1 = if 0 switch-focus exit then                  \ Ctrl-1
+        b 2 = if 1 switch-focus exit then
+        b 3 = if 2 switch-focus exit then
+        b 4 = if 3 switch-focus exit then
+        b 12 = if -1 dirty ! exit then                     \ Ctrl-L
+        b 3 = if quit-ui exit then                         \ Ctrl-C
         b 10 = b 13 = or if
             focused @ NET-MC = if
                 focused @ draft-len@ 0= if exit then
