@@ -121,7 +121,7 @@ The device pushes the waiting tickle (`0x83`) when it queues a message and the s
 
 The sender's CLI prefixes a channel message with its own name (`<sender>: <text>`), and that prefix is part of the text on the wire, so it shows up in `[mc] msg` too. It is not the host adding it.
 
-Proven with two radios on one desk - a Seeed T1000-E on `/dev/ttyACM0` as the receiver and a Heltec V3 on `/dev/ttyUSB0` as the sender:
+Proven with two radios on one desk - a Seeed T1000-E on `/dev/ttyACM0` as the receiver and a Heltec V3 on `/dev/ttyUSB0` as the sender. Either one can be the sender; they reach each other easily:
 
 ```
 [mc] serial open
@@ -130,6 +130,8 @@ Proven with two radios on one desk - a Seeed T1000-E on `/dev/ttyACM0` as the re
 ```
 
 with `public hello-from-zyn` sent from the other radio's CLI. A freshly flashed radio has no contacts and its queue stays empty, so without a peer the handshake is all that gets exercised.
+
+A peer has to be within radio range. A pair on one desk is enough; the pair here sits far from the nearest mesh, so the radios reach each other but not much else - that is distance, not a weak transmitter.
 
 ## Failure
 
