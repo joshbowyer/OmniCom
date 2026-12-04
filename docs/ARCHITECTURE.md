@@ -20,7 +20,7 @@ Side-by-side radios need separate hardware.
 │  serial poll + tty poll + forth_net_poll     │
 │  + actor frames (~16ms)                     │
 └───────────────┬─────────────────────────────┘
-                │ prims: serial-* tty-*
+                │ prims: tty-* (serial is ClankForth's)
                 ▼
 ┌─────────────────────────────────────────────┐
 │  Forth actors                               │
@@ -39,8 +39,8 @@ Declared in Forth; C looks up kinds after scripts load:
 | kind | args | source |
 |------|------|--------|
 | `tty-key` | byte | host tty poll → UI owner |
-| `serial-received` | id addr len | host serial poll → port owner |
-| `serial-closed` | id | host serial poll → port owner |
+| `net-received` | conn | the net vocabulary's: the serial port and the socket |
+| `net-closed` | conn | the net vocabulary's |
 | `feed-line` | addr len tag | any net actor → UI |
 | `net-status` | net status | any net actor → UI |
 

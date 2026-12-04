@@ -1,11 +1,10 @@
-/* OmniCom host: ClankForth actors + serial/tty poll loop (not forth_tool_main).
+/* OmniCom host: ClankForth actors + a tty poll loop (not forth_tool_main).
  *
  *   omnicom              run UI loop (feed+tiles stub)
  *   omnicom --smoke      load scripts, a few frames, exit 0
  *   omnicom --version
  */
 #include "actors.h"
-#include "serial.h"
 #include "tty.h"
 
 #include <stdio.h>
@@ -79,7 +78,6 @@ static void bind_host(Forth *f) {
     forth_system(f);
     forth_net(f);
     forth_set_slice(f, FORTH_SLICE_STEPS);
-    omnicom_serial_bind(f);
     omnicom_tty_bind(f);
 }
 
@@ -135,7 +133,6 @@ static void run_loop(Forth *f) {
 
         /* Frame first so spawned can claim the tty before we read keys. */
         wait_ms = host_loop_step(f, &next_frame);
-        woke |= omnicom_serial_poll(f);
         woke |= omnicom_tty_poll(f);
         /* Always give net a chance; 0 if we already have work or a frame is due. */
         if (woke || wait_ms <= 0) {
@@ -191,7 +188,6 @@ int main(int argc, char **argv) {
     }
 
     if (load_scripts(f) != 0) {
-        omnicom_serial_shutdown();
         omnicom_tty_shutdown();
         forth_free(f);
         return 1;
@@ -199,7 +195,6 @@ int main(int argc, char **argv) {
 
     run_loop(f);
 
-    omnicom_serial_shutdown();
     omnicom_tty_shutdown();
     {
         long errs = forth_errors(f);

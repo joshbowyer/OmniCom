@@ -22,9 +22,9 @@ Printed `mc-pty-check ok`. The fake node was `pty-node`. The pulled contact text
 
 ## Rebuild first
 
-`host/serial.c` used to treat a 0-byte `read()` as hangup. With `VMIN=0`, a tty read returns 0 when nothing is waiting. That closed the port immediately after open, on a pty and on a real radio. The poll now waits until `poll` says the fd is readable, and only then treats a 0-byte read as peer close.
+The serial port is ClankForth's own now: `serial-open` is a connection of the net vocabulary, its bytes come as `net-received`, its end as `net-closed`. The host had a poll of its own for it, which read the descriptor beside the loop and sent the bytes as the address of the host's buffer - the race ClankForth's `forth_message_bytes` was made for. The host's serial code is gone.
 
-`host/serial.c` also read the device path as a raw pointer. ClankForth names objects by **reference**, not address, and `getenv` hands back a reference - so opening any port faulted on `memcpy` from a tagged cell. The script now asks for `s-bytes` before calling `serial-open`, which is ClankForth's own rule for a host prim that reads text (`docs/hosts.md`: a host's prim asks the script for the bytes). That needs ClankForth 0.9.0 or newer; older cores have no `s-bytes` and the host will not build against them.
+Two things the host had that ClankForth's device does not: it treated a 0-byte `read()` as hangup, and it read the device path as a raw pointer where ClankForth names objects by **reference**. Both are gone with it - the device is the system's own, and `serial-open` takes text the way every text word takes it. That needs ClankForth 0.9.0 or newer; older cores have no `s-bytes` and the host will not build against them.
 
 Do not test an older binary.
 

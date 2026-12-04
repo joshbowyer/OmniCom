@@ -1,15 +1,16 @@
 \ MeshCore companion transport — handshake plus one pulled message.
 \ No device path: same stub as Phase 0, so --smoke stays green.
 IN: meshcore
-USING: actors system omnicom.host omnicom ;
+USING: actors system omnicom.host omnicom net ;
 
 \ phases: 0 hunt '>', 1 len lo, 2 len hi, 3 body. Reset after each frame.
 state: mc-state
-    cell field mc-id
+    cell field mc-conn
     cell field mc-phase
     cell field mc-need
     cell field mc-fill
     cell field mc-wait
+    cell field mc-count
     176 field mc-rx
     96 field mc-line
     160 field mc-chat
@@ -30,34 +31,37 @@ end-state
     NET-MC ST-STUB ui-actor send net-status
     s" [mc] companion actor online (no serial device)" mc-feed ;
 
-\ slot 0 is a valid serial id, so an unset id is -1, never 0
+\ a connection's handle can be 0, so an unset one is -1, never 0
 : mc-close ( -- )
-    mc-id @ 0< 0= if  mc-id @ serial-port-close  then
-    -1 mc-id ! ;
+    mc-conn @ 0< 0= if  mc-conn @ net-close  then
+    -1 mc-conn ! ;
+
+\ the write: net-write keeps the bytes till they can go, so the only thing to
+\ check is that the connection is still there
+: mc-conn-live? ( -- flag )
+    mc-conn @ net-ended? 0= ;
+
+: mc-write ( addr len -- )
+    mc-conn-live? if
+        mc-conn @ net-write
+    else
+        2drop
+        mc-close
+        ST-ERR mc-status
+        s" [mc] write failed" mc-feed
+    then ;
 
 \ '<' le16(15) 0x01 + 7 zero bytes + "omnicom"
 : mc-app-start ( -- )
-    mc-id @
     s\" \x3c\x0f\x00\x01\x00\x00\x00\x00\x00\x00\x00omnicom"
-    serial-port-write
-    18 = if  exit  then
-    mc-close
-    ST-ERR mc-status
-    s" [mc] app-start write failed" mc-feed ;
+    mc-write ;
 
 \ '<' le16(1) CMD_SYNC_NEXT_MESSAGE. One command at a time.
 : mc-sync ( -- )
     mc-wait @ if  exit  then
-    mc-id @
     s\" \x3c\x01\x00\x0a"
-    serial-port-write
-    4 = if
-        1 mc-wait !
-        exit
-    then
-    mc-close
-    ST-ERR mc-status
-    s" [mc] sync write failed" mc-feed ;
+    mc-write
+    1 mc-wait ! ;
 
 \ copy into actor state before send: $+ / n>str die with the handler
 : mc-emit ( -- )
@@ -212,22 +216,14 @@ end-state
         exit
     then
 
-    115200 serial-port-open
-    dup 0< if
-        drop
-        -1 mc-id !
-        ST-ERR mc-status
-        s" [mc] serial open failed" mc-feed
-        exit
-    then
-    mc-id !
-    mc-id @ self serial-port-owner!
+    115200 serial-open
+    mc-conn !
     s" [mc] serial open" mc-feed
     mc-app-start ;
 
 behaviour meshcore-companion
   on spawned ( -- )
-      -1 mc-id !
+      -1 mc-conn !
       mc-reset
       s" OMNICOM_MC_SERIAL" getenv if
           mc-try-open
@@ -235,14 +231,18 @@ behaviour meshcore-companion
           mc-stub
       then ;
 
-  on serial-received ( id addr len -- )
-      rot
-      mc-id @ <> if  2drop exit  then
-      mc-eat ;
+  \ the device's bytes come as the connection's: read them, walk them, take them
+  on net-received ( conn -- )
+      dup mc-conn @ <> if  drop exit  then
+      dup net-input
+      dup mc-count !
+      mc-eat
+      mc-count @ swap net-consume ;
 
-  on serial-closed ( id -- )
-      mc-id @ <> if  exit  then
-      -1 mc-id !
+  on net-closed ( conn -- )
+      dup mc-conn @ <> if  drop exit  then
+      drop
+      -1 mc-conn !
       NET-MC ST-DOWN ui-actor send net-status
       s" [mc] serial closed" mc-feed ;
 
@@ -263,21 +263,15 @@ behaviour meshcore-companion
       0 frame b-push
       0 frame b-push
       a n frame b-append
-      mc-id @ 0< if
+      mc-conn @ 0< if
           ST-ERR mc-status
           s" [mc] send failed" mc-feed
           NET-MC 0 ui-actor send send-result
           exit
       then
-      mc-id @ frame b-data serial-port-write
-      10 n + = if
-          s" [mc] sent" mc-feed
-          NET-MC 1 ui-actor send send-result
-      else
-          ST-ERR mc-status
-          s" [mc] send failed" mc-feed
-          NET-MC 0 ui-actor send send-result
-      then ;
+      frame b-data mc-conn @ net-write
+      s" [mc] sent" mc-feed
+      NET-MC 1 ui-actor send send-result ;
 
   on killed ( -- )
       mc-close ;

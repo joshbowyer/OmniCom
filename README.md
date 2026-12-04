@@ -6,7 +6,8 @@ Operator shell for multi-network radio comms — Meshtastic, MeshCore, Reticulum
 
 ## Status
 
-Phase 0 scaffold: C host with `serial-*` / `tty-*` prims, feed-first TUI stub, MeshCore companion actor stub.
+Phase 0 scaffold: C host with `tty-*` prims, feed-first TUI, MeshCore and Meshtastic actors.
+The serial ports are ClankForth's own now: `serial-open` is a connection of the net vocabulary.
 
 ## Requirements
 
@@ -30,7 +31,7 @@ cmake --build build
 
 | path | role |
 |------|------|
-| `host/` | C main loop, serial + tty prims |
+| `host/` | C main loop, tty prims (the serial ports are ClankForth's) |
 | `fs/` | Forth app (UI, protocol actors) |
 | `data/` | isolated config/logs/cache (never touches `~/.reticulum` etc.) |
 | `vendor/` | cloned protocol references (MeshCore, Meshtastic, RNS, NomadNet, JS8-Tactical) |

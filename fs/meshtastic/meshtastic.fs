@@ -8,9 +8,7 @@ USING: actors system omnicom.host omnicom net ;
 \ The framer's phases: 0 hunt 0x94, 1 expect 0xC3, 2 len hi, 3 len lo, 4 body.
 \ The link: 0 none, 1 serial, 2 tcp.
 state: mt-state
-    cell field mt-id           \ the serial id (-1 none: slot 0 is a valid one)
-    cell field mt-conn         \ the connection's handle (0 can be one)
-    cell field mt-has-conn     \ 1 while mt-conn is ours
+    cell field mt-conn         \ the connection: the serial port or the socket (-1 none)
     cell field mt-phase
     cell field mt-need
     cell field mt-fill
@@ -89,19 +87,7 @@ end-state
     s\" \xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3\x94\xc3\x00\x02\x18\x01" ;
 
 : mt-handshake ( -- )
-    mt-link @ 1 = if
-        mt-id @ mt-handshake-bytes serial-port-write
-        38 = if  exit  then
-        mt-id @ 0< 0= if  mt-id @ serial-port-close  then
-        -1 mt-id !
-        0 mt-link !
-        ST-ERR mt-status
-        s" [mt] write failed" mt-feed
-        exit
-    then
-    mt-link @ 2 = if
-        mt-handshake-bytes mt-conn @ net-write
-    then ;
+    mt-handshake-bytes mt-conn @ net-write ;
 
 \ ---- serial ------------------------------------------------------------------
 \ slot 0 is a valid serial id, so an unset id is -1, never 0
@@ -111,16 +97,8 @@ end-state
         exit
     then
 
-    115200 serial-port-open
-    dup 0< if
-        drop
-        -1 mt-id !
-        ST-ERR mt-status
-        s" [mt] serial open failed" mt-feed
-        exit
-    then
-    mt-id !
-    mt-id @ self serial-port-owner!
+    115200 serial-open
+    mt-conn !
     1 mt-link !
     ST-DOWN mt-status
     s" [mt] serial open" mt-feed
@@ -166,7 +144,6 @@ end-state
         ST-ERR mt-status
         s" [mt] tcp connect failed" mt-feed
     else
-        1 mt-has-conn !
         2 mt-link !
         ST-DOWN mt-status
     then ;
@@ -490,8 +467,9 @@ end-state
 
 \ ---- the actor ---------------------------------------------------------------
 : mt-close-serial ( -- )
-    mt-id @ 0< 0= if  mt-id @ serial-port-close  then
-    -1 mt-id ! ;
+    mt-conn @ 0< 0= if  mt-conn @ net-close  then
+    -1 mt-conn !
+    0 mt-link ! ;
 
 : mt-try-env ( -- )
     s" OMNICOM_MT_SERIAL" getenv if
@@ -506,32 +484,20 @@ end-state
 
 behaviour meshtastic-node
   on spawned ( -- )
-      -1 mt-id !
-      0 mt-has-conn !
+      -1 mt-conn !
       0 mt-link !
       mt-reset
       mt-try-env ;
 
-  on serial-received ( id addr len -- )
-      rot
-      mt-id @ <> if  2drop exit  then
-      mt-eat ;
-
-  on serial-closed ( id -- )
-      mt-id @ <> if  exit  then
-      -1 mt-id !
-      0 mt-link !
-      ST-DOWN mt-status
-      s" [mt] serial closed" mt-feed ;
-
+  \ the serial port and the socket are both the net vocabulary's now, so both
+  \ come the same way: net-received with the bytes, net-closed at the end
   on net-connected ( conn -- )
-      mt-has-conn @ 0= if  drop exit  then
-      mt-conn @ <> if  exit  then
+      dup mt-conn @ <> if  drop exit  then
+      drop
       s" [mt] tcp open" mt-feed
       mt-handshake ;
 
   on net-received ( conn -- )
-      mt-has-conn @ 0= if  drop exit  then
       dup mt-conn @ <> if  drop exit  then
       dup net-input
       dup mt-count !
@@ -539,17 +505,19 @@ behaviour meshtastic-node
       mt-count @ swap net-consume ;
 
   on net-closed ( conn -- )
-      mt-has-conn @ 0= if  drop exit  then
-      mt-conn @ <> if  exit  then
-      0 mt-has-conn !
+      dup mt-conn @ <> if  drop exit  then
+      drop
+      mt-link @ 1 = if
+          s" [mt] serial closed" mt-feed
+      else
+          s" [mt] tcp closed" mt-feed
+      then
+      -1 mt-conn !
       0 mt-link !
-      ST-DOWN mt-status
-      s" [mt] tcp closed" mt-feed ;
+      ST-DOWN mt-status ;
 
   on killed ( -- )
-      mt-close-serial
-      mt-has-conn @ if  mt-conn @ net-close  then
-      0 mt-has-conn ! ;
+      mt-close-serial ;
 end-behaviour
 
 : meshtastic-start ( -- )
