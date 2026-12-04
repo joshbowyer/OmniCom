@@ -1,9 +1,9 @@
 \ Meshtastic companion transport — Phase 2 first slice.
-\ One want-config handshake, one FromRadio reply read. No firmware, no protobuf
-\ library: the frame's fields are walked by hand, and only my_info's node number
-\ and config_complete are read. With no device: a stub, so --smoke stays green.
+\ One want-config handshake, one FromRadio reply read. No firmware. The frame's
+\ fields are read with pb-decode: my_info's node number, config_complete_id,
+\ and portnum 1 text. With no device: a stub, so --smoke stays green.
 IN: meshtastic
-USING: actors system omnicom net ;
+USING: actors system omnicom net protobuf ;
 
 \ The framer's phases: 0 hunt 0x94, 1 expect 0xC3, 2 len hi, 3 len lo, 4 body.
 \ The link: 0 none, 1 serial, 2 tcp.
@@ -22,37 +22,11 @@ state: mt-state
     cell field mt-pc           \ ... the byte
     cell field mt-scan         \ the scan for the colon: the place
     cell field mt-lastc        \ ... the last colon
-    cell field mt-vp           \ a varint: the place
-    cell field mt-vv           \ ... the value
-    cell field mt-vs           \ ... the shift
-    cell field mt-vc           \ ... the byte
-    cell field mt-tag          \ a field's tag
-    cell field mt-val          \ a varint field's value
-    cell field mt-len          \ a length-delimited field's length
-    cell field mt-p            \ the frame's walk: the place
-    cell field mt-e            \ ... the end
-    cell field mt-q            \ my_info's walk: the place
-    cell field mt-f            \ ... the end
-    cell field mt-slen         \ ... its length
-    cell field mt-itag         \ my_info's tag
-    cell field mt-ival         \ ... a varint's value
-    cell field mt-ilen         \ ... a length
     cell field mt-count        \ the bytes taken from the net buffer
     cell field mt-bad          \ 1: the frame is dropped
     512 field mt-rx
     96 field mt-line
     128 field mt-host
-    cell field mt-pp
-    cell field mt-pe
-    cell field mt-ptag
-    cell field mt-plen
-    cell field mt-dp
-    cell field mt-de
-    cell field mt-dtag
-    cell field mt-dlen
-    cell field mt-pnum
-    cell field mt-pay
-    cell field mt-payn
     160 field mt-chat
 end-state
 
@@ -203,28 +177,12 @@ end-state
     0 mt-fill !
     4 mt-phase ! ;
 
-\ ---- the protobuf subset -----------------------------------------------------
-\ A varint: five bytes at most, seven bits each. The place in mt-vp, the value
-\ in mt-vv. A varint that doesn't finish drops the frame. The failure exit
-\ leaves the place, a 0 and the flag: the callers drop all three.
-: mt-varint ( addr end -- addr' value true | addr' 0 false )
-    {: a e :}
-    a e >= if  a 0 false exit  then
-    a mt-vp !
-    0 mt-vv !
-    0 mt-vs !
-    begin
-        mt-vp @ e >= if  mt-vp @ 0 false exit  then
-        mt-vp @ c@ mt-vc !
-        mt-vc @ 127 and mt-vs @ lshift mt-vv @ or mt-vv !
-        mt-vs @ 7 + mt-vs !
-        1 mt-vp +!
-        mt-vc @ 128 and if
-            mt-vs @ 35 >= if  mt-vp @ 0 false exit  then
-        else
-            mt-vp @ mt-vv @ true exit
-        then
-    again ;
+\ ---- the frame ---------------------------------------------------------------
+\ FromRadio, read with pb-decode. Field 3 is my_info (the node number). Field 7
+\ is config_complete_id. Field 2 is a MeshPacket; its field 4 is Data. Portnum
+\ 1 with a payload is channel or direct text. A frame that is not whole is
+\ dropped: no error line. The chat bytes are copied before the send: a send is
+\ queued, and the string would be gone before the UI read it.
 
 : mt-bad-frame ( -- )    \ the frame is dropped: no error line
     mt-reset
@@ -237,205 +195,43 @@ end-state
     n>str $+
     mt-emit ;
 
-\ my_info: one level down. Field 1 (my_node_num) is read, the rest is skipped.
-: mt-iw0 ( -- )
-    mt-q @ mt-f @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-ival ! mt-q !
-    mt-itag @ 3 rshift 1 = if
-        mt-ival @ mt-node
-    then ;
+\ portnum 1 text. Empty is ignored. At most 160 bytes, the chat field's size.
+: mt-text ( s -- )
+    string {: a n :}
+    n 0= if exit then
+    n 160 > if 160 to n then
+    a mt-chat n move
+    mt-chat n NET-MT ui-actor send stream-line ;
 
-: mt-iw2 ( -- )
-    mt-q @ mt-f @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-ilen ! mt-q !
-    mt-q @ mt-ilen @ + mt-f @ > if  mt-bad-frame exit  then
-    mt-q @ mt-ilen @ + mt-q ! ;
-
-: mt-iw8 ( -- )
-    mt-q @ 8 + mt-f @ > if  mt-bad-frame exit  then
-    mt-q @ 8 + mt-q ! ;
-
-: mt-iw4 ( -- )
-    mt-q @ 4 + mt-f @ > if  mt-bad-frame exit  then
-    mt-q @ 4 + mt-q ! ;
-
-: mt-walk-info ( addr len -- )
-    swap mt-q !
-    dup mt-slen !
-    drop
-    mt-q @ mt-slen @ + mt-f !
-    begin
-        mt-bad @ if  exit  then
-        mt-q @ mt-f @ >= if  exit  then
-        mt-q @ mt-f @ mt-varint
-        0= if  2drop mt-bad-frame exit  then
-        mt-itag ! mt-q !
-        mt-itag @ 7 and
-        dup 0 = if  drop mt-iw0  else
-        dup 2 = if  drop mt-iw2  else
-        dup 1 = if  drop mt-iw8  else
-        dup 5 = if  drop mt-iw4  else
-        drop mt-bad-frame
-        then then then then
-    again ;
-
-\ a varint field of the frame
-: mt-w0 ( -- )
-    mt-p @ mt-e @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-val ! mt-p !
-    mt-tag @ 3 rshift 7 = if      \ config_complete_id
-        mt-val @ 1 = if
-            s" [mt] config complete" mt-feed
+\ Data: field 1 portnum, field 2 payload. Anything but portnum 1 is ignored.
+: mt-from-data ( m -- )
+    {: m :}
+    1 m at if
+        1 = if
+            2 m at if mt-text then
         then
     then ;
 
-\ text only: portnum 1, payload copied into mt-chat before send
-: mt-chat-send ( -- )
-    mt-pnum @ 1 <> if exit then
-    mt-payn @ 0= if exit then
-    mt-payn @ 160 > if 160 mt-payn ! then
-    mt-pay @ mt-chat mt-payn @ move
-    mt-chat mt-payn @ NET-MT ui-actor send stream-line ;
-
-: mt-data-var ( -- )
-    mt-dp @ mt-de @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    swap mt-dp !
-    mt-dtag @ 3 rshift 1 = if
-        mt-pnum !
-    else
-        drop
+\ one FromRadio. A missing field is not an error.
+: mt-from-radio ( m -- )
+    {: m :}
+    3 m at if
+        string pb-decode {: info :}
+        1 info at if mt-node then
+    then
+    7 m at if
+        1 = if s" [mt] config complete" mt-feed then
+    then
+    2 m at if
+        string pb-decode {: pkt :}
+        4 pkt at if
+            string pb-decode mt-from-data
+        then
     then ;
 
-: mt-data-f32 ( -- )
-    mt-dp @ 4 + mt-de @ > if  mt-bad-frame exit  then
-    mt-dp @ 4 + mt-dp ! ;
-
-: mt-data-f64 ( -- )
-    mt-dp @ 8 + mt-de @ > if  mt-bad-frame exit  then
-    mt-dp @ 8 + mt-dp ! ;
-
-: mt-data-bytes ( -- )
-    mt-dp @ mt-de @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-dlen ! mt-dp !
-    mt-dp @ mt-dlen @ + mt-de @ > if  mt-bad-frame exit  then
-    mt-dtag @ 3 rshift 2 = if
-        mt-dp @ mt-pay !
-        mt-dlen @ mt-payn !
-    then
-    mt-dp @ mt-dlen @ + mt-dp ! ;
-
-: mt-walk-data ( addr len -- )
-    0 mt-pnum !
-    0 mt-payn !
-    swap mt-dp !
-    dup mt-dlen !
-    drop
-    mt-dp @ mt-dlen @ + mt-de !
-    begin
-        mt-bad @ if  exit  then
-        mt-dp @ mt-de @ >= if  mt-chat-send exit  then
-        mt-dp @ mt-de @ mt-varint
-        0= if  2drop mt-bad-frame exit  then
-        mt-dtag ! mt-dp !
-        mt-dtag @ 7 and
-        dup 0 = if  drop mt-data-var  else
-        dup 2 = if  drop mt-data-bytes  else
-        dup 1 = if  drop mt-data-f64  else
-        dup 5 = if  drop mt-data-f32  else
-        drop mt-bad-frame
-        then then then then
-    again ;
-
-: mt-pkt-var ( -- )
-    mt-pp @ mt-pe @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    drop mt-pp ! ;
-
-: mt-pkt-f32 ( -- )
-    mt-pp @ 4 + mt-pe @ > if  mt-bad-frame exit  then
-    mt-pp @ 4 + mt-pp ! ;
-
-: mt-pkt-f64 ( -- )
-    mt-pp @ 8 + mt-pe @ > if  mt-bad-frame exit  then
-    mt-pp @ 8 + mt-pp ! ;
-
-: mt-pkt-bytes ( -- )
-    mt-pp @ mt-pe @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-plen ! mt-pp !
-    mt-pp @ mt-plen @ + mt-pe @ > if  mt-bad-frame exit  then
-    mt-ptag @ 3 rshift 4 = if
-        mt-pp @ mt-plen @ mt-walk-data
-    then
-    mt-pp @ mt-plen @ + mt-pp ! ;
-
-: mt-walk-packet ( addr len -- )
-    swap mt-pp !
-    dup mt-plen !
-    drop
-    mt-pp @ mt-plen @ + mt-pe !
-    begin
-        mt-bad @ if  exit  then
-        mt-pp @ mt-pe @ >= if  exit  then
-        mt-pp @ mt-pe @ mt-varint
-        0= if  2drop mt-bad-frame exit  then
-        mt-ptag ! mt-pp !
-        mt-ptag @ 7 and
-        dup 0 = if  drop mt-pkt-var  else
-        dup 2 = if  drop mt-pkt-bytes  else
-        dup 1 = if  drop mt-pkt-f64  else
-        dup 5 = if  drop mt-pkt-f32  else
-        drop mt-bad-frame
-        then then then then
-    again ;
-
-\ a length-delimited field: packet text and my_info are walked, the rest skipped
-: mt-w2 ( -- )
-    mt-p @ mt-e @ mt-varint
-    0= if  2drop mt-bad-frame exit  then
-    mt-len ! mt-p !
-    mt-p @ mt-len @ + mt-e @ > if  mt-bad-frame exit  then
-    mt-tag @ 3 rshift 2 = if
-        mt-p @ mt-len @ mt-walk-packet
-    then
-    mt-tag @ 3 rshift 3 = if
-        mt-p @ mt-len @ mt-walk-info
-    then
-    mt-p @ mt-len @ + mt-p ! ;
-
-: mt-w8 ( -- )    \ a fixed 64-bit field
-    mt-p @ 8 + mt-e @ > if  mt-bad-frame exit  then
-    mt-p @ 8 + mt-p ! ;
-
-: mt-w4 ( -- )    \ a fixed 32-bit field
-    mt-p @ 4 + mt-e @ > if  mt-bad-frame exit  then
-    mt-p @ 4 + mt-p ! ;
-
-: mt-walk ( -- )
-    mt-rx mt-p !
-    mt-rx mt-need @ + mt-e !
-    begin
-        mt-bad @ if  exit  then
-        mt-p @ mt-e @ >= if  exit  then
-        mt-p @ mt-e @ mt-varint
-        0= if  2drop mt-bad-frame exit  then
-        mt-tag ! mt-p !
-        mt-tag @ 7 and
-        dup 0 = if  drop mt-w0  else
-        dup 2 = if  drop mt-w2  else
-        dup 1 = if  drop mt-w8  else
-        dup 5 = if  drop mt-w4  else
-        drop mt-bad-frame
-        then then then then
-    again ;
-
 : mt-frame ( -- )
-    mt-walk ;
+    [: mt-rx mt-need @ pb-decode mt-from-radio ;] catch
+    if mt-bad-frame then ;
 
 \ the body: into mt-rx, and the frame read when it is whole
 : mt-body ( c -- )
